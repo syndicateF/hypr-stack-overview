@@ -45,7 +45,7 @@ void COverviewGesture::update(const ITrackpadGesture::STrackpadGestureUpdate& e)
 
     m_lastDelta += distance(e);
 
-    if (m_lastDelta <= 0.01) // plugin will crash if swipe ends at <= 0
+    if (m_lastDelta <= 0.01) 
         m_lastDelta = 0.01;
 
     OVERVIEW->onSwipeUpdate(m_lastDelta);
@@ -56,7 +56,6 @@ void COverviewGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) {
     if (OVERVIEW)
         OVERVIEW->onSwipeEnd();
 
-    // Re-check the same instance since onSwipeEnd can finish its close.
     if (std::ranges::find(stackOverviews(), OVERVIEW) != stackOverviews().end())
         OVERVIEW->resetSwipe();
     m_overview.reset();

@@ -1,26 +1,26 @@
-# Hypr Stack Overview
-A native 3D stack overview plugin for Hyprland.
+Originally created by [yayuu](https://github.com/yayuuu/hyprland-scroll-overview). This repository contains extensive modifications.
 
 ## Installation
 
 ### hyprpm
 ```bash
-hyprpm add https://github.com/darko-bunny/hypr-stack-overview.git
+hyprpm add https://github.com/syndicateF/hypr-stack-overview.git
 hyprpm enable stackoverview
 ```
 
 ## Configuration
-Add this to your `hyprland.lua` or `hyprland.conf`:
+Add this to your `hyprland.lua`:
 ```lua
 hl.config({
     plugin = {
         stackoverview = {
-            scale = 0.5,
-            
-            -- [KUSTOMISASI STACK]
-            inactive_scale = 0.7, -- (Min: 0.1, Max: 1.0) Atur sekecil apa workspace di belakang
-            inactive_gap_compression = 0.2, -- (Min: 0.0, Max: 1.0) Atur serapet apa ujung tumpukannya
+            scale = 0.7,
+            inactive_scale = 0.7,
+            inactive_gap_compression = 0.5,
         },
     },
 })
+
+hl.plugin.stackoverview.gesture({ fingers = 3, direction = "vertical" })
+hl.plugin.stackoverview.gesture({ fingers = 4, direction = "vertical" })
 ```

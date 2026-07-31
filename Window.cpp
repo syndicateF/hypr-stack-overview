@@ -91,7 +91,6 @@ void renderOverviewWindow(const SRenderParams& params) {
     const size_t firstWindowPassElement = g_pHyprRenderer->m_renderPass.m_passElements.size();
     g_pHyprRenderer->renderWindow(params.window, params.monitor, params.now, false, Render::RENDER_PASS_ALL, false, false);
 
-    // Inject custom scaled border element
     if (!params.window->m_X11DoesntWantBorders && Fullscreen::controller()->getFullscreenModes(params.window).internal != Fullscreen::FSMODE_FULLSCREEN) {
         const int BORDERSIZE = params.window->getRealBorderSize();
         if (BORDERSIZE > 0) {
@@ -118,4 +117,4 @@ void renderOverviewWindow(const SRenderParams& params) {
     OverviewRender::flushPass(params.monitor);
 }
 
-} // namespace OverviewWindow
+} 

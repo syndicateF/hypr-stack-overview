@@ -18,8 +18,6 @@ using TGestureKeyword   = Hyprlang::CParseResult (*)(const char* LHS, const char
 using TGestureRegistrar   = SDispatchResult (*)(size_t fingerCount, const std::string& direction, const std::string& action, const std::string& mods, float deltaScale,
                                                 bool disableInhibit);
 
-
-
 void registerDispatcher(const std::string& name, TDispatcher dispatcher);
 void registerGesture(TGestureRegistrar gestureRegistrar, TGestureKeyword gestureKeyword);
 void registerConfig();
@@ -75,16 +73,12 @@ void setValue(const std::string& name, const T& value) {
         *getValuePtr<TValue>(name) = value;
 }
 
-
 float         getScale();
 
 float         getInactiveScale();
 float         getInactiveGapCompression();
-int           getScrollEventDelay();
 bool          getLeftHanded();
 int           getDragMode();
 int           getDragThreshold();
-float         getTouchpadScrollFactor();
-
 ::Config::CCssGapData getCssGapData(const std::string& name);
 }

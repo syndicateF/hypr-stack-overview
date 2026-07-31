@@ -15,6 +15,4 @@ void flushPass(PHLMONITOR monitor) {
     g_pHyprRenderer->m_renderPass.clear();
 }
 
-
-
 }

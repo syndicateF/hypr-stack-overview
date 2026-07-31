@@ -52,5 +52,4 @@ void                              registerStackOverview(const SP<IOverview>& ove
 void                              unregisterStackOverview(IOverview* overview);
 void                              clearStackOverviews();
 
-// Current interaction/render context. The authoritative state is the registry.
 inline SP<IOverview> g_pStackOverview;

@@ -71,7 +71,6 @@ static constexpr const char* OVERVIEW_SUBMAP = "stackoverview";
 static CStackOverview*             g_pointerGrabOverview = nullptr;
 static std::unordered_set<uint32_t> g_topLayerPointerButtons;
 
-
 static void releaseTopLayerPointerButtons(uint32_t timeMs) {
     if (g_topLayerPointerButtons.empty())
         return;
@@ -243,36 +242,28 @@ static bool layerHasOverviewAnimation(const PHLLS& layer) {
     return layer->positionAnimation()->isBeingAnimated() || layer->sizeAnimation()->isBeingAnimated() || layer->m_alpha.isBeingAnimated();
 }
 
-
-// Compress a linear offset into a non-linear "stacking" offset.
-// Near offsets pass through nearly unchanged; far offsets asymptotically compress
-// toward a small maximum displacement, making distant workspaces tuck behind the focused one.
 static float stackCompressOffset(float linearOffset, float screenExtent) {
     if (screenExtent <= 0.f)
         return linearOffset;
 
     const float halfScreen     = screenExtent * 0.5f;
-    const float normalizedDist = linearOffset / std::max(halfScreen, 1.f);
+    const float normalizedDist = linearOffset / std::max(screenExtent, 1.f);
 
-    // tanh compresses large values toward ±1.
-    // MAX_RANGE controls how far (in fraction of halfScreen) non-focused workspaces can go.
-    // 0.3 = they only peek out ~30% past the focused workspace edge → tight stack.
-    constexpr float COMPRESS_STRENGTH = 2.0f;
+    constexpr float COMPRESS_STRENGTH = 0.3f;
     const float MAX_RANGE         = StackOverview::Config::getInactiveGapCompression();
     return std::tanh(normalizedDist * COMPRESS_STRENGTH) * halfScreen * MAX_RANGE;
 }
 
-// Compute a depth-scale factor: workspaces far from center render smaller.
 static float stackDepthScale(float linearOffset, float screenExtent) {
     if (screenExtent <= 0.f)
         return 1.f;
 
-    const float halfScreen = screenExtent * 0.5f;
-    const float ratio      = std::abs(linearOffset) / std::max(halfScreen, 1.f);
+    const float normalizedDist = std::abs(linearOffset) / std::max(screenExtent, 1.f);
+    constexpr float COMPRESS_STRENGTH = 0.3f;
+    const float compression = std::tanh(normalizedDist * COMPRESS_STRENGTH);
 
-    // scale: 1.0 at center → getInactiveScale() at far edge.
-    const float MIN_DEPTH_SCALE = StackOverview::Config::getInactiveScale();
-    return std::max(MIN_DEPTH_SCALE, 1.f - ratio * 0.15f);
+    const float INACTIVE_SCALE = StackOverview::Config::getInactiveScale();
+    return 1.f - (1.f - INACTIVE_SCALE) * compression;
 }
 
 static CBox getOverviewBox(CBox box, PHLMONITOR monitor, float scale, const Vector2D& viewOffset, float offset,
@@ -280,27 +271,20 @@ static CBox getOverviewBox(CBox box, PHLMONITOR monitor, float scale, const Vect
     const auto MONITORSCALE    = monitor->m_scale;
     const auto VIEWPORT_CENTER = CBox{{}, monitor->m_size * MONITORSCALE}.middle();
 
-    // The effective linear displacement of this workspace from the viewport center (in pixels).
     const float viewShift    = (viewOffset).y * scale * MONITORSCALE;
     const float linearOffset = offset - viewShift;
 
-    // Screen extent along the scroll axis (in device pixels).
     const float screenExtent = (monitor->m_size).y * MONITORSCALE;
 
-    // Compress the offset non-linearly so distant workspaces stack up.
     const float compressedOffset = stackCompressOffset(linearOffset, screenExtent);
 
-    // Depth scale: multiply into the overview scale so the ENTIRE workspace
-    // (container + all windows) shrinks uniformly around viewport center.
-    // This is the native Hyprland scale mechanism — no custom per-element scaling needed.
     const float depthScale     = stackDepthScale(linearOffset, screenExtent);
     const float effectiveScale = scale * depthScale;
 
     box = {box.pos() * MONITORSCALE, box.size() * MONITORSCALE};
 
-    // Scale everything around viewport center (same native mechanism as overview scale).
     box.translate(-VIEWPORT_CENTER).scale(effectiveScale).translate(VIEWPORT_CENTER);
-    // Apply compressed offset.
+    
     box.translate(Vector2D{0.F, compressedOffset});
 
     if (round)
@@ -308,7 +292,6 @@ static CBox getOverviewBox(CBox box, PHLMONITOR monitor, float scale, const Vect
 
     return box;
 }
-
 
 static CBox getOverviewGlobalBox(CBox globalBox, PHLMONITOR monitor, float scale, const Vector2D& viewOffset, float offset,
                                  bool round = true) {
@@ -366,8 +349,6 @@ static bool isOverviewPointerOnMonitor(PHLMONITOR monitor) {
     const auto overview = monitor ? stackOverviewAt(g_pInputManager->getMouseCoordsInternal()) : SP<IOverview>{};
     return overview && overview->pMonitor.lock() == monitor;
 }
-
-
 
 static CBox getOverviewWorkspaceBox(PHLMONITOR monitor, float scale, const Vector2D& viewOffset, float offset) {
     return getOverviewBox({{}, monitor->m_size}, monitor, scale, viewOffset, offset);
@@ -529,10 +510,6 @@ static double overviewBoxIntersectionArea(const CBox& a, const CBox& b) {
     return std::max(0.0, INTERSECTION.width) * std::max(0.0, INTERSECTION.height);
 }
 
-static double overviewBoxArea(const CBox& box) {
-    return std::max(0.0, box.width) * std::max(0.0, box.height);
-}
-
 static double overviewBoxCenterDistanceSquared(const CBox& a, const CBox& b) {
     const auto ACENTER = a.middle();
     const auto BCENTER = b.middle();
@@ -629,8 +606,6 @@ static float getWorkspaceRenderedPitch(PHLMONITOR monitor, float scale) {
 static float getWorkspaceLogicalPitch(PHLMONITOR monitor, float scale) {
     if (!monitor)
         return 0.F;
-
-    const auto safeScale = std::max(monitor->m_scale, 0.01F);
     return (monitor->m_size).y;
 }
 
@@ -709,14 +684,6 @@ static CBox getOverviewWorkspaceUsableBox(const PHLWORKSPACE& workspace, PHLMONI
     USABLE.h = std::max(USABLE.h, 1.0);
 
     return getOverviewBox(USABLE, monitor, scale, viewOffset, offset);
-}
-
-static double clampOverviewScrollingOffset(Layout::Tiled::CScrollingAlgorithm* algo, double offset) {
-    if (!algo || !algo->m_scrollingData)
-        return offset;
-
-    const double MAXOFFSET = std::max(0.0, algo->m_scrollingData->maxWidth() - algo->primaryViewportSize());
-    return std::clamp(offset, 0.0, MAXOFFSET);
 }
 
 static bool moveOverviewScrollingTargetToWorkspaceEdge(const SP<Layout::ITarget>& target, int side) {
@@ -872,7 +839,7 @@ restoreInputConfigOverrides();
     restoreForcedSurfaceVisibility();
     restoreForcedWindowVisibility();
     restoreForcedLayerVisibility();
-    images.clear(); // otherwise we get a vram leak
+    images.clear(); 
     if (stackOverviews().empty()) {
 Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
     }
@@ -925,8 +892,6 @@ applyInputConfigOverrides();
 
         const bool     LEFT_HANDED           = StackOverview::Config::getLeftHanded();
         const uint32_t MAIN_BUTTON           = LEFT_HANDED ? BTN_RIGHT : BTN_LEFT;
-        const bool     INVERT_DRAG_MODE      = StackOverview::Config::getDragMode() == 1;
-        const uint32_t SECONDARY_DRAG_BUTTON = BTN_MIDDLE;
         const float    DRAGTHRESHOLD         = StackOverview::Config::getDragThreshold() * (pMonitor ? pMonitor->m_scale : 1.F);
         const float    DRAGTHRESHOLDSQ       = std::pow(DRAGTHRESHOLD, 2);
 
@@ -968,7 +933,6 @@ applyInputConfigOverrides();
                 updateWindowResize();
         }
 
-        //  highlightHoverDebug();
     };
 
     auto onTouchMove = [this](ITouch::SMotionEvent, Event::SCallbackInfo& info) {
@@ -1029,10 +993,7 @@ applyInputConfigOverrides();
         Config::Actions::state()->m_lastMouseCode = event.button;
         Config::Actions::state()->m_lastCode      = 0;
         Config::Actions::state()->m_timeLastMs    = event.timeMs;
-        // Without releasing buttons, mouse-triggered overview consumes release
-        // events
-        // before they reach Hyprland's input manager, leaving it stuck thinking
-        // buttons are still pressed, which locks focus.
+
         releaseTopLayerPointerButtons(event.timeMs);
         g_pInputManager->releaseAllMouseButtons();
 
@@ -1155,7 +1116,6 @@ applyInputConfigOverrides();
             return;
         }
 
-
     };
 
     auto onCursorSelect = [this](auto, Event::SCallbackInfo& info) {
@@ -1178,28 +1138,33 @@ applyInputConfigOverrides();
 
         info.cancelled = true;
 
-        // BUMI HANGUS: Purged all custom horizontal layout bloatware.
-        // We only care about vertical workspace scrolling now.
+        if (e.delta == 0.0) {
+            trackpadScrollAccum = 0.0;
+            return;
+        }
 
-        // mouse wheel: discrete stepping, throttled by scroll_event_delay so one notch is one step
         if (e.source == WL_POINTER_AXIS_SOURCE_WHEEL) {
-            if (e.delta == 0.0)
-                return;
-            trackpadScrollAccum        = 0.0;
-            trackpadWorkspaceFollowing = false;
-            trackpadTapeFollowing      = false;
+            trackpadScrollAccum = 0.0;
             if (!scrollStepAllowed(e.timeMs))
                 return;
-
             moveViewportWorkspace(e.delta > 0);
             return;
         }
 
-        if (images.empty() || viewportCurrentWorkspace >= images.size())
-            return;
+        if (e.source == WL_POINTER_AXIS_SOURCE_FINGER) {
+            
+            // Fix: Use += e.delta so trackpad matches mouse wheel and respects Hyprland's natural_scroll natively.
+            trackpadScrollAccum += e.delta;
 
-        // scroll workspace with 1:1 animation (snaping on release)
-        trackpadSwipeWorkspace(e.delta);
+            const float THRESHOLD = 20.F * std::max<float>(0.1F, StackOverview::Config::getValue<float>("input:touchpad:scroll_factor"));
+
+            if (std::abs(trackpadScrollAccum) > THRESHOLD) {
+                if (scrollStepAllowed(e.timeMs)) {
+                    moveViewportWorkspace(trackpadScrollAccum > 0);
+                }
+                trackpadScrollAccum = 0.0; 
+            }
+        }
     };
 
     auto onWindowOpen = [this](PHLWINDOW) {
@@ -1342,10 +1307,6 @@ applyInputConfigOverrides();
     syncSelectionToViewport();
 }
 
-
-
-
-
 void CStackOverview::renderGlobalWallpaper(PHLMONITOR monitor, const Time::steady_tp& now) {
     if (!monitor)
         return;
@@ -1359,10 +1320,6 @@ void CStackOverview::renderGlobalWallpaper(PHLMONITOR monitor, const Time::stead
         g_pHyprRenderer->renderLayer(ls.lock(), monitor, now);
     }
 }
-
-
-
-
 
 static void focusOverviewFullscreenWindowIfActiveWorkspace(const PHLWINDOW& fullscreenWindow_, const PHLWORKSPACE& workspace, PHLMONITOR monitor) {
     const auto FULLSCREENWINDOW = getOverviewWindowToShow(fullscreenWindow_);
@@ -1440,8 +1397,6 @@ float CStackOverview::workspaceOverviewLogicalOffset(size_t workspaceIdx, size_t
 
     return offset;
 }
-
-
 
 void CStackOverview::rebuildWorkspaceImages() {
     const auto selectedWorkspace = closeOnWindow ? closeOnWindow->m_workspace : startedOn;
@@ -1545,7 +1500,7 @@ void CStackOverview::updateWorkspaceOverflow() {
 
             const auto POS  = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - MONITOR->m_position;
             const auto SIZE = window->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-            // Windows hidden under a fullscreen window can get sentinel geometry like -2x-2.
+            
             if (SIZE.x <= 0 || SIZE.y <= 0)
                 continue;
 
@@ -1585,15 +1540,12 @@ PHLWINDOW CStackOverview::windowAtOverviewPoint(const Vector2D& point, size_t* h
     const auto WORKSPACEPITCH = getWorkspaceRenderedPitch(MONITOR, SCALE);
     const auto VIEWOFFSET     = viewOffset->value();
 
-    // Build front-to-back order: closest to viewport center first.
-    // This ensures the visually topmost (focused) workspace catches clicks
-    // before they can "pass through" to stacked workspaces behind it.
     std::vector<size_t> hitOrder;
     for (size_t i = 0; i < images.size(); ++i) hitOrder.push_back(i);
     std::sort(hitOrder.begin(), hitOrder.end(), [&](size_t a, size_t b) {
         int distA = std::abs((int)a - (int)activeIdx);
         int distB = std::abs((int)b - (int)activeIdx);
-        if (distA != distB) return distA < distB; // ascending: closest first
+        if (distA != distB) return distA < distB; 
         return a < b;
     });
 
@@ -1831,8 +1783,6 @@ CDropIndicator::SDropAnchor CStackOverview::dropAnchorAtOverviewCursorOnWorkspac
         return result;
     }
 
-
-
     return result;
 }
 
@@ -1846,7 +1796,6 @@ PHLWORKSPACE CStackOverview::workspaceAtOverviewPoint(const Vector2D& point, siz
     const auto PITCH      = getWorkspaceRenderedPitch(MONITOR, SCALE);
     const auto VIEWOFFSET = viewOffset->value();
 
-    // Front-to-back order: closest to viewport center first.
     std::vector<size_t> hitOrder;
     for (size_t i = 0; i < images.size(); ++i) hitOrder.push_back(i);
     std::sort(hitOrder.begin(), hitOrder.end(), [&](size_t a, size_t b) {
@@ -1914,7 +1863,6 @@ PHLWORKSPACE CStackOverview::workspaceAtOverviewDropPoint(const Vector2D& point,
 
         const auto WORKSPACEBOX = getOverviewWorkspaceUsableBox(wimg->pWorkspace, MONITOR, scale->value(), viewOffset->value(),
                                                                 workspaceOverviewOffset(workspaceIdx, ACTIVEIDX, WORKSPACEPITCH));
-        const bool ONLAYOUTAXIS = point.y >= WORKSPACEBOX.y && point.y <= WORKSPACEBOX.y + WORKSPACEBOX.height;
 
         if (WORKSPACEBOX.containsPoint(point)) {
             if (hoveredWorkspaceIdx)
@@ -2270,7 +2218,6 @@ void CStackOverview::clearDragPending() {
     dragOriginalOverviewHitbox  = CBox{};
 }
 
-
 void CStackOverview::endWindowDrag() {
     const auto WINDOW = getOverviewWindowToShow(dragActiveWindow.lock());
     const auto TARGET = WINDOW ? WINDOW->layoutTarget() : nullptr;
@@ -2356,7 +2303,6 @@ void CStackOverview::endWindowDrag() {
 
     const auto DROPANCHOR = dropAnchor.window;
     dropDirection         = dropAnchor.direction;
-
 
     if (RETILEONEND && MOVEWORKSPACE) {
         Desktop::globalWindowController()->moveWindowToWorkspace(WINDOW, DROPWORKSPACE);
@@ -2516,115 +2462,13 @@ void CStackOverview::moveViewportWorkspace(bool up) {
 }
 
 bool CStackOverview::scrollStepAllowed(uint32_t timeMs) {
-    const uint32_t DELAY = sc<uint32_t>(StackOverview::Config::getScrollEventDelay());
+    const uint32_t DELAY = sc<uint32_t>(StackOverview::Config::getValue<int>("binds:scroll_event_delay"));
 
-    // throttle discrete scroll steps so a single notch / a burst of high-res events only steps once
     if (lastScrollStepTimeMs != 0 && timeMs >= lastScrollStepTimeMs && timeMs - lastScrollStepTimeMs < DELAY)
         return false;
 
     lastScrollStepTimeMs = timeMs;
     return true;
-}
-
-void CStackOverview::trackpadSwipeWorkspace(const double delta) {
-    const auto MONITOR = pMonitor.lock();
-    if (!MONITOR)
-        return;
-
-    // fingers lifted — snap to the nearest workspace
-    if (delta == 0.0) {
-        finishWorkspaceScrollFollow();
-        return;
-    }
-
-    const float SCALE = std::max<float>(scale->value(), 0.01F);
-
-    trackpadWorkspaceFollowing  = true;
-    trackpadScrollAccum         += delta * StackOverview::Config::getTouchpadScrollFactor();
-
-    viewOffset->setValueAndWarp(Vector2D{0.F, sc<float>(trackpadWorkspaceScrollOffset(MONITOR, SCALE))});
-    damage();
-}
-
-double CStackOverview::trackpadWorkspaceScrollOffset(PHLMONITOR monitor, float renderScale) {
-    const float RENDEREDLOGICALUNIT = renderScale * std::max<float>(monitor->m_scale, 0.01F);
-    const float LOGICALPITCH        = getWorkspaceLogicalPitch(monitor, renderScale);
-
-    double offset    = trackpadScrollAccum / RENDEREDLOGICALUNIT;
-    double minOffset = 0.0;
-    double maxOffset = 0.0;
-
-    for (size_t i = 0; i < images.size(); ++i) {
-        if (!images[i] || !images[i]->pWorkspace)
-            continue;
-
-        const double WORKSPACEOFFSET = workspaceOverviewLogicalOffset(i, viewportCurrentWorkspace, LOGICALPITCH);
-        minOffset                    = std::min(minOffset, WORKSPACEOFFSET);
-        maxOffset                    = std::max(maxOffset, WORKSPACEOFFSET);
-    }
-
-    offset              = std::clamp(offset, minOffset, maxOffset);
-    trackpadScrollAccum = offset * RENDEREDLOGICALUNIT;
-
-    return offset;
-}
-
-void CStackOverview::finishWorkspaceScrollFollow() {
-    if (!trackpadWorkspaceFollowing)
-        return;
-
-    const auto MONITOR = pMonitor.lock();
-    if (!MONITOR) {
-        trackpadWorkspaceFollowing = false;
-        trackpadScrollAccum        = 0.0;
-        return;
-    }
-
-    trackpadWorkspaceFollowing  = false;
-    trackpadScrollAccum         = 0.0;
-
-    const float  SCALE          = std::max<float>(scale->value(), 0.01F);
-    const float  LOGICALPITCH   = getWorkspaceLogicalPitch(MONITOR, SCALE);
-    const float  RENDEREDPITCH  = getWorkspaceRenderedPitch(MONITOR, SCALE);
-    const size_t ACTIVEIDX      = activeWorkspaceIndex();
-    const double VIEWPORTCENTER = (MONITOR->m_size * MONITOR->m_scale).y / 2.0;
-
-    size_t targetIdx    = viewportCurrentWorkspace;
-    double bestDistance = std::numeric_limits<double>::max();
-
-    for (size_t i = 0; i < images.size(); ++i) {
-        if (!images[i] || !images[i]->pWorkspace)
-            continue;
-
-        const auto   WORKSPACEBOX = getOverviewWorkspaceBox(MONITOR, SCALE, viewOffset->value(), workspaceOverviewOffset(i, ACTIVEIDX, RENDEREDPITCH));
-        const double DISTANCE     = std::abs((WORKSPACEBOX.middle()).y - VIEWPORTCENTER);
-        if (DISTANCE < bestDistance) {
-            bestDistance = DISTANCE;
-            targetIdx    = i;
-        }
-    }
-
-    if (targetIdx == viewportCurrentWorkspace) {
-        *viewOffset = Vector2D{};
-        return;
-    }
-
-    const double OFFSET       = (viewOffset->value()).y;
-    const double TARGETOFFSET = workspaceOverviewLogicalOffset(targetIdx, viewportCurrentWorkspace, LOGICALPITCH);
-
-    trackpadGestureSettleOffset  = OFFSET - TARGETOFFSET;
-    trackpadGestureSettlePending = true;
-
-    const size_t BEFORE = viewportCurrentWorkspace;
-    const bool   NEXT   = targetIdx > viewportCurrentWorkspace;
-    const size_t STEPS  = sc<size_t>(std::abs(sc<long>(targetIdx) - sc<long>(viewportCurrentWorkspace)));
-    for (size_t i = 0; i < STEPS; ++i)
-        moveViewportWorkspace(NEXT);
-
-    if (viewportCurrentWorkspace == BEFORE) {
-        trackpadGestureSettlePending = false;
-        *viewOffset                  = Vector2D{};
-    }
 }
 
 void CStackOverview::syncSelectionToViewport() {
@@ -2741,7 +2585,6 @@ bool CStackOverview::moveSelection(const std::string& direction) {
 
     if (!shouldMoveWorkspace)
         closeOnWindow = CURRENT;
-
 
     const auto CURRENTCENTER = shouldMoveWorkspace ? Vector2D{} : CURRENT->middle();
 
@@ -2989,10 +2832,6 @@ void CStackOverview::restoreForcedLayerVisibility() {
     forcedLayerVisibility.clear();
 }
 
-
-
-
-
 void CStackOverview::applyInputConfigOverrides() {
     if (!sharedStateOwner || inputConfigOverridden)
         return;
@@ -3136,8 +2975,6 @@ void CStackOverview::renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx
     const auto WORKSPACEOFFSET = workspaceOverviewOffset(workspaceIdx, activeIdx, workspacePitch);
     const auto WORKSPACEBOX     = getOverviewWorkspaceBox(monitor, renderScale, viewOffset->value(), WORKSPACEOFFSET);
     const auto VISIBLEBOX       = workspaceOverviewVisibleBox(workspaceIdx, WORKSPACEBOX, renderScale, monitor);
-
-
 
     if (!overviewBoxIntersectsMonitor(VISIBLEBOX, monitor))
         return;
@@ -4014,11 +3851,6 @@ void CStackOverview::onWorkspaceChange() {
     const auto previousActiveIdx = activeWorkspaceIndex();
     const auto previousStartedOn = startedOn;
 
-    // consume any pending gesture-driven settle (set by finishWorkspaceScrollFollow)
-    const bool   GESTURESETTLE       = trackpadGestureSettlePending;
-    const double GESTURESETTLEOFFSET = trackpadGestureSettleOffset;
-    trackpadGestureSettlePending     = false;
-
     std::vector<WORKSPACEID> previousWorkspaceIDs;
     previousWorkspaceIDs.reserve(images.size());
     std::unordered_map<WORKSPACEID, float> previousWorkspaceOffsets;
@@ -4084,10 +3916,7 @@ void CStackOverview::onWorkspaceChange() {
         workspaceInsertTransition.newRelativeOffsets.clear();
         workspaceInsertTransition.transitionOldRelativeOffset = 0.F;
         workspaceInsertProgress->setValueAndWarp(1.F);
-        if (GESTURESETTLE) // a trackpad follow committed this change: settle from the drag position, not a full pitch
-            viewOffset->setValueAndWarp(Vector2D{0.F, sc<float>(GESTURESETTLEOFFSET)});
-        else
-            viewOffset->setValueAndWarp(
+        viewOffset->setValueAndWarp(
             Vector2D{0.F, workspaceOverviewLogicalOffset(previousActiveIdx, viewportCurrentWorkspace, getWorkspaceLogicalPitch(pMonitor.lock(), scale->value()))});
         *viewOffset = Vector2D{};
     }
@@ -4115,7 +3944,6 @@ void CStackOverview::render() {
 
     const auto VIEWOFFSET = viewOffset->value();
 
-
     renderGlobalWallpaper(MONITOR, NOW);
 
     Event::bus()->m_events.render.stage.emit(RENDER_POST_WALLPAPER);
@@ -4141,11 +3969,7 @@ void CStackOverview::render() {
         }
     }
 
-
-
     OverviewRender::flushPass(MONITOR);
-
-
 
     for (size_t workspaceIdx : renderOrder) {
         renderWorkspaceLive(MONITOR, workspaceIdx, ACTIVEIDX, PITCH, SCALE, NOW);
@@ -4172,10 +3996,6 @@ void CStackOverview::fullRender() {
 
 static float hyprlerp(const float& from, const float& to, const float perc) {
     return (to - from) * perc + from;
-}
-
-static Vector2D hyprlerp(const Vector2D& from, const Vector2D& to, const float perc) {
-    return Vector2D{hyprlerp(from.x, to.x, perc), hyprlerp(from.y, to.y, perc)};
 }
 
 void CStackOverview::setClosing(bool closing_) {

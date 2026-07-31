@@ -57,6 +57,7 @@ SDispatcher* findDispatcher(const std::string_view name) {
         {
             .name            = "navigate",
             .argPattern      = std::regex{"^(left|right|up|down)$"},
+            .defaultArg      = "",
             .typeArgError    = "expected a string argument",
             .invalidArgError = "expected one of: left, right, up, down",
             .luaFunction     = [](lua_State* L) { return dispatcherFactoryLua(L, "navigate"); },
@@ -64,6 +65,7 @@ SDispatcher* findDispatcher(const std::string_view name) {
         {
             .name            = "window",
             .argPattern      = std::regex{"^(select|close)$"},
+            .defaultArg      = "",
             .typeArgError    = "expected a string argument",
             .invalidArgError = "expected one of: select, close",
             .luaFunction     = [](lua_State* L) { return dispatcherFactoryLua(L, "window"); },
@@ -202,7 +204,6 @@ int gestureLua(lua_State* L) {
     const std::string ACTION = lua_isstring(L, -1) ? lua_tostring(L, -1) : "overview";
     lua_pop(L, 1);
 
-    // accept either "mods" or "mod"
     lua_getfield(L, 1, "mods");
     if (lua_isnil(L, -1)) {
         lua_pop(L, 1);
@@ -268,7 +269,6 @@ static void registerLuaFunctions() {
 static void registerConfigValues() {
     using namespace ::Config::Values;
 
-
     HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
                                   makeShared<CFloatValue>("plugin:stackoverview:scale", "overview scale", 0.5F, SFloatValueOptions{.min = 0.1F, .max = 0.9F}));
 
@@ -277,18 +277,9 @@ static void registerConfigValues() {
     HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
                                   makeShared<CFloatValue>("plugin:stackoverview:inactive_gap_compression", "inactive gap compression limit", 0.3F, SFloatValueOptions{.min = 0.0F, .max = 1.0F}));
 
-
-    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:stackoverview:input:scroll_event_delay", "minimum delay (ms) between discrete scroll steps (wheel workspace nav and trackpad focus stepping)", 200, SIntValueOptions{.min = 0}));
-    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
-                                  makeShared<CFloatValue>("plugin:stackoverview:input:touchpad_scroll_factor", "overview touchpad scroll factor", 1.F,
-                                                          SFloatValueOptions{.min = 0.F}));
     HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
                                   makeShared<CIntValue>("plugin:stackoverview:input:left_handed", "overview left handed mouse buttons, 2 follows input:left_handed", 2,
                                                         SIntValueOptions{.min = 0, .max = 2}));
-    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:stackoverview:input:scrolling_mode", "overview mouse wheel behavior", 0,
-                                                        SIntValueOptions{.min = 0, .max = 3}));
     HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
                                   makeShared<CIntValue>("plugin:stackoverview:input:drag_mode", "overview mouse drag behavior", 0,
                                                         SIntValueOptions{.min = 0, .max = 1}));
@@ -306,8 +297,6 @@ float getScale() {
     return std::clamp(getValue<float>("plugin:stackoverview:scale"), 0.1F, 0.9F);
 }
 
-
-
 float getInactiveScale() {
     return std::clamp(getValue<float>("plugin:stackoverview:inactive_scale"), 0.1F, 1.0F);
 }
@@ -315,7 +304,6 @@ float getInactiveScale() {
 float getInactiveGapCompression() {
     return std::clamp(getValue<float>("plugin:stackoverview:inactive_gap_compression"), 0.0F, 1.0F);
 }
-
 
 bool getLeftHanded() {
     const auto LEFT_HANDED = getValue<int>("plugin:stackoverview:input:left_handed");
@@ -340,15 +328,9 @@ float getTouchpadScrollFactor() {
         std::max<float>(0.F, getValue<float>("plugin:stackoverview:input:touchpad_scroll_factor"));
 }
 
-
-
-
-
 int getScrollEventDelay() {
     return std::max<int>(0, getValue<int>("plugin:stackoverview:input:scroll_event_delay"));
 }
-
-
 
 ::Config::CCssGapData getCssGapData(const std::string& name) {
     auto& VALUE = valueRef<::Config::IComplexConfigValue>(name);

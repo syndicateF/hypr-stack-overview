@@ -24,7 +24,6 @@ using namespace Hyprutils::String;
 #include "stackOverview.hpp"
 #include "OverviewGesture.hpp"
 
-// Methods
 static CFunctionHook* g_pScrollRenderWorkspaceHook = nullptr;
 static CFunctionHook* g_pScrollAddDamageHookA      = nullptr;
 static CFunctionHook* g_pScrollAddDamageHookB      = nullptr;
@@ -42,7 +41,6 @@ typedef void (*origSurfaceFrame)(void*, const Time::steady_tp&);
 
 static bool g_unloading = false;
 
-// Do NOT change this function.
 APICALL EXPORT std::string PLUGIN_API_VERSION() {
     return HYPRLAND_API_VERSION;
 }
@@ -111,7 +109,6 @@ static void hkScheduleFrame(void* thisptr, Aquamarine::IOutput::scheduleFrameRea
     rc<origScheduleFrame>(g_pScrollScheduleFrameHook->m_original)(thisptr, reason);
 }
 
-//
 static void hkRenderWorkspace(void* thisptr, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now, const CBox& geometry) {
     const auto OVERVIEW = stackOverviewForMonitor(pMonitor);
     if (!OVERVIEW || renderingOverview)
@@ -316,7 +313,6 @@ static void failNotif(const std::string& reason) {
     HyprlandAPI::addNotification(STACKOVERVIEW_HANDLE, "[stackoverview] Failure in initialization: " + reason, CHyprColor{1.0, 0.2, 0.2, 1.0}, 5000);
 }
 
-// Helper function to find a function by name and ensure it contains one of the requested substrings in its demangled name (to disambiguate overloads).
 static void* findFnOrThrow(const std::string& name, std::initializer_list<std::string_view> demangledNeedles) {
     auto fns = HyprlandAPI::findFunctionsByName(STACKOVERVIEW_HANDLE, name);
     if (fns.empty()) {
@@ -351,8 +347,6 @@ static void* findFnOrThrow(const std::string& name, std::initializer_list<std::s
     return matches[0].address;
 }
 
-// shared core: register / unregister the overview trackpad gesture. used by both the hyprlang
-// keyword and the Lua `stackoverview.gesture` function so both configure the same gesture system.
 static std::expected<void, std::string> applyOverviewGesture(size_t fingerCount, eTrackpadGestureDirection direction, const std::string& action, uint32_t modMask,
                                                              float deltaScale, bool disableInhibit) {
     if (fingerCount <= 1 || fingerCount >= 10)
@@ -370,8 +364,6 @@ static std::expected<void, std::string> applyOverviewGesture(size_t fingerCount,
     return std::unexpected(std::format("Invalid gesture: {}", action));
 }
 
-// Lua-facing registrar (stackoverview.gesture). takes the direction/mods as strings and resolves
-// them the same way the keyword does, then defers to applyOverviewGesture.
 static SDispatchResult onRegisterOverviewGesture(size_t fingerCount, const std::string& directionStr, const std::string& action, const std::string& mods, float deltaScale,
                                                  bool disableInhibit) {
     if (g_unloading)
@@ -522,5 +514,5 @@ APICALL EXPORT void PLUGIN_EXIT() {
     if (g_pTrackpadGestures)
         g_pTrackpadGestures->clearGestures();
 
-    HyprlandAPI::reloadConfig(); // re-adds built-in gestures cleared above
+    HyprlandAPI::reloadConfig(); 
 }

@@ -5,7 +5,6 @@
 
 namespace OverviewWindow {
 
-
 struct SRenderParams {
     PHLMONITOR            monitor;
     PHLWINDOW             window;

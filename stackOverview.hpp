@@ -44,7 +44,6 @@ class CStackOverview : public IOverview {
     void         onSwipeUpdate(double delta) override;
     void         onSwipeEnd() override;
 
-    // close without a selection
     void         close() override;
     void         selectHoveredWorkspace() override;
     bool         moveSelection(const std::string& direction) override;
@@ -65,9 +64,6 @@ class CStackOverview : public IOverview {
     void   renderDraggedWindow(PHLMONITOR monitor, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
     void   renderPinnedFloatingWindows(PHLMONITOR monitor, float overviewScale, const Time::steady_tp& now);
     void   moveViewportWorkspace(bool up);
-    void   trackpadSwipeWorkspace(const double delta);
-    void   finishWorkspaceScrollFollow();
-    double trackpadWorkspaceScrollOffset(PHLMONITOR monitor, float renderScale);
     bool   scrollStepAllowed(uint32_t timeMs);
     bool   selectOverviewWindow(PHLWINDOW window, size_t workspaceIdx, bool syncFocus = false);
     bool   selectWindowAtOverviewCursor(bool syncFocus = false);
@@ -151,7 +147,13 @@ void   emitFullscreenVisibilityState(PHLWINDOW window, bool hideFullscreen);
         float                            transitionOldRelativeOffset = 0.F;
     };
 
-    Vector2D                         lastMousePosLocal = Vector2D{}; // monitor-local pixel space
+    Vector2D                         selectionPoint;
+
+    double                           trackpadScrollAccum          = 0.0;
+
+    std::chrono::time_point<std::chrono::steady_clock> openTime;
+
+    Vector2D                         lastMousePosLocal = Vector2D{}; 
 
     PHLWINDOWREF                     closeOnWindow;
     PHLWINDOWREF                     dragActiveWindow;
@@ -236,7 +238,7 @@ bool                                   sharedStateOwner = false;
     wl_event_source*                 realtimePreviewTimer = nullptr;
 
     bool                             closing = false;
-    bool                             closeApplied = false; // close() has run its teardown; guards against double-invocation
+    bool                             closeApplied = false; 
 
     CHyprSignalListener             mouseMoveHook;
     CHyprSignalListener             mouseButtonHook;
@@ -254,11 +256,5 @@ bool                                   sharedStateOwner = false;
 
     bool                             swipe = false;
 
-    uint32_t                         lastScrollStepTimeMs = 0;      // event time of the last discrete scroll step, for scroll_event_delay throttling
-
-    double                           trackpadScrollAccum          = 0.0;
-    bool                             trackpadWorkspaceFollowing   = false;
-    bool                             trackpadTapeFollowing        = false;
-    bool                             trackpadGestureSettlePending = false;
-    double                           trackpadGestureSettleOffset  = 0.0;
+    uint32_t                         lastScrollStepTimeMs = 0;      
 };
