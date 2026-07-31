@@ -21,7 +21,7 @@ using namespace Hyprutils::String;
 #include "globals.hpp"
 #include "Config.hpp"
 #include "PluginVersion.hpp"
-#include "scrollOverview.hpp"
+#include "stackOverview.hpp"
 #include "OverviewGesture.hpp"
 
 // Methods
@@ -50,12 +50,12 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
 static bool renderingOverview = false;
 static bool damageFromSurface = false;
 static PHLMONITORREF renderingOverviewMonitor;
-static bool g_scrollOverviewHooksActive = false;
+static bool g_stackOverviewHooksActive = false;
 
 static void failNotif(const std::string& reason);
 
-bool ensureScrollOverviewHooks() {
-    if (g_scrollOverviewHooksActive)
+bool ensureStackOverviewHooks() {
+    if (g_stackOverviewHooksActive)
         return true;
 
     bool success = g_pScrollRenderWorkspaceHook->hook();
@@ -67,16 +67,16 @@ bool ensureScrollOverviewHooks() {
     success      = success && g_pScrollAddDamageHookB->hook();
 
     if (!success) {
-        disableScrollOverviewHooks();
+        disableStackOverviewHooks();
         failNotif("Failed enabling overview hooks (is other overview plugin enabled?)");
         return false;
     }
 
-    g_scrollOverviewHooksActive = true;
+    g_stackOverviewHooksActive = true;
     return true;
 }
 
-void disableScrollOverviewHooks() {
+void disableStackOverviewHooks() {
     if (g_pScrollAddDamageHookB)
         g_pScrollAddDamageHookB->unhook();
     if (g_pScrollAddDamageHookA)
@@ -92,11 +92,11 @@ void disableScrollOverviewHooks() {
     if (g_pScrollRenderWorkspaceHook)
         g_pScrollRenderWorkspaceHook->unhook();
 
-    g_scrollOverviewHooksActive = false;
+    g_stackOverviewHooksActive = false;
 }
 
 static void hkScheduleFrame(void* thisptr, Aquamarine::IOutput::scheduleFrameReason reason) {
-    const auto OVERVIEW = scrollOverviewForMonitor(sc<Monitor::CMonitor*>(thisptr)->m_self.lock());
+    const auto OVERVIEW = stackOverviewForMonitor(sc<Monitor::CMonitor*>(thisptr)->m_self.lock());
     if (OVERVIEW) {
         using enum Aquamarine::IOutput::scheduleFrameReason;
 
@@ -113,37 +113,37 @@ static void hkScheduleFrame(void* thisptr, Aquamarine::IOutput::scheduleFrameRea
 
 //
 static void hkRenderWorkspace(void* thisptr, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now, const CBox& geometry) {
-    const auto OVERVIEW = scrollOverviewForMonitor(pMonitor);
+    const auto OVERVIEW = stackOverviewForMonitor(pMonitor);
     if (!OVERVIEW || renderingOverview)
         rc<origRenderWorkspace>(g_pScrollRenderWorkspaceHook->m_original)(thisptr, pMonitor, pWorkspace, now, geometry);
     else {
         const bool PREVRENDERINGOVERVIEW = renderingOverview;
         const auto PREVRENDERINGMONITOR  = renderingOverviewMonitor;
-        const auto PREVOVERVIEW          = g_pScrollOverview;
+        const auto PREVOVERVIEW          = g_pStackOverview;
         renderingOverview                = true;
         renderingOverviewMonitor         = pMonitor;
-        g_pScrollOverview                = OVERVIEW;
+        g_pStackOverview                = OVERVIEW;
         OVERVIEW->render();
-        g_pScrollOverview = PREVOVERVIEW;
+        g_pStackOverview = PREVOVERVIEW;
         renderingOverviewMonitor = PREVRENDERINGMONITOR;
         renderingOverview = PREVRENDERINGOVERVIEW;
     }
 }
 
 static void hkDamageSurface(void* thisptr, SP<CWLSurfaceResource> surface, double x, double y, double scale) {
-    const bool HANDLED = scrollOverviews().empty() ||
-        std::ranges::any_of(scrollOverviews(), [](const auto& overview) { return overview && overview->blockDamageReporting; }) ||
-        std::ranges::all_of(scrollOverviews(), [&surface](const auto& overview) { return !overview || overview->shouldHandleSurfaceDamage(surface); });
+    const bool HANDLED = stackOverviews().empty() ||
+        std::ranges::any_of(stackOverviews(), [](const auto& overview) { return overview && overview->blockDamageReporting; }) ||
+        std::ranges::all_of(stackOverviews(), [&surface](const auto& overview) { return !overview || overview->shouldHandleSurfaceDamage(surface); });
     if (HANDLED) {
         const bool PREVDAMAGEFROMSURFACE = damageFromSurface;
-        damageFromSurface                = !scrollOverviews().empty();
+        damageFromSurface                = !stackOverviews().empty();
         rc<origDamageSurface>(g_pScrollDamageSurfaceHook->m_original)(thisptr, surface, x, y, scale);
         damageFromSurface = PREVDAMAGEFROMSURFACE;
     }
 }
 
 static void hkSendFrameEventsToWorkspace(void* thisptr, PHLMONITOR monitor, PHLWORKSPACE workspace, const Time::steady_tp& now) {
-    if (scrollOverviewForMonitor(monitor))
+    if (stackOverviewForMonitor(monitor))
         return;
 
     rc<origSendFrameEventsToWorkspace>(g_pScrollSendFrameEventsHook->m_original)(thisptr, monitor, workspace, now);
@@ -152,7 +152,7 @@ static void hkSendFrameEventsToWorkspace(void* thisptr, PHLMONITOR monitor, PHLW
 static void hkSurfaceFrame(void* thisptr, const Time::steady_tp& now) {
     const auto SURFACE = sc<CWLSurfaceResource*>(thisptr)->m_self.lock();
 
-    if (std::ranges::any_of(scrollOverviews(), [&SURFACE, &now](const auto& overview) { return overview && !overview->shouldAllowSurfaceFrame(SURFACE, now); }))
+    if (std::ranges::any_of(stackOverviews(), [&SURFACE, &now](const auto& overview) { return overview && !overview->shouldAllowSurfaceFrame(SURFACE, now); }))
         return;
 
     rc<origSurfaceFrame>(g_pScrollSurfaceFrameHook->m_original)(thisptr, now);
@@ -160,7 +160,7 @@ static void hkSurfaceFrame(void* thisptr, const Time::steady_tp& now) {
 
 static void hkAddDamageA(void* thisptr, const CBox& box) {
     const auto PMONITOR = sc<Monitor::CMonitor*>( thisptr );
-    const auto OVERVIEW = scrollOverviewForMonitor(PMONITOR->m_self.lock());
+    const auto OVERVIEW = stackOverviewForMonitor(PMONITOR->m_self.lock());
 
     if (OVERVIEW && renderingOverviewMonitor.lock() == PMONITOR->m_self.lock() && !damageFromSurface && OVERVIEW->shouldSuppressRenderDamage()) {
         return;
@@ -177,7 +177,7 @@ static void hkAddDamageA(void* thisptr, const CBox& box) {
 
 static void hkAddDamageB(void* thisptr, const pixman_region32_t* rg) {
     const auto PMONITOR = sc<Monitor::CMonitor*>(thisptr);
-    const auto OVERVIEW = scrollOverviewForMonitor(PMONITOR->m_self.lock());
+    const auto OVERVIEW = stackOverviewForMonitor(PMONITOR->m_self.lock());
 
     if (OVERVIEW && renderingOverviewMonitor.lock() == PMONITOR->m_self.lock() && !damageFromSurface && OVERVIEW->shouldSuppressRenderDamage()) {
         return;
@@ -224,23 +224,23 @@ static std::vector<PHLMONITOR> overviewTargetMonitors(const std::string& target)
 }
 
 static bool openOverview(PHLMONITOR monitor) {
-    if (!monitor || scrollOverviewForMonitor(monitor))
+    if (!monitor || stackOverviewForMonitor(monitor))
         return true;
 
-    if (!ensureScrollOverviewHooks())
+    if (!ensureStackOverviewHooks())
         return false;
 
     const bool PREVRENDERINGOVERVIEW = renderingOverview;
     renderingOverview                = true;
-    auto overview                    = makeShared<CScrollOverview>(monitor->m_activeWorkspace, false, monitor);
-    registerScrollOverview(overview);
+    auto overview                    = makeShared<CStackOverview>(monitor->m_activeWorkspace, false, monitor);
+    registerStackOverview(overview);
     renderingOverview = PREVRENDERINGOVERVIEW;
     return true;
 }
 
 static SDispatchResult onOverviewDispatcher(std::string arg) {
     const auto [ACTION, TARGET] = splitOverviewArg(arg);
-    const auto ACTIVE           = activeScrollOverview();
+    const auto ACTIVE           = activeStackOverview();
 
     if (ACTIVE && ACTIVE->m_isSwiping)
         return {.success = false, .error = "already swiping"};
@@ -260,7 +260,7 @@ static SDispatchResult onOverviewDispatcher(std::string arg) {
         const auto MONITORS = overviewTargetMonitors(TARGET);
         if (MONITORS.empty())
             return {.success = false, .error = "monitor not found: " + TARGET};
-        if (const auto overview = scrollOverviewForMonitor(MONITORS.front()))
+        if (const auto overview = stackOverviewForMonitor(MONITORS.front()))
             overview->close();
         return {};
     }
@@ -272,10 +272,10 @@ static SDispatchResult onOverviewDispatcher(std::string arg) {
     if (MONITORS.empty())
         return {.success = false, .error = TARGET.empty() ? "no active monitor" : "monitor not found: " + TARGET};
 
-    const bool ALL_OPEN = std::ranges::all_of(MONITORS, [](const auto& monitor) { return !!scrollOverviewForMonitor(monitor); });
+    const bool ALL_OPEN = std::ranges::all_of(MONITORS, [](const auto& monitor) { return !!stackOverviewForMonitor(monitor); });
     if (ACTION == "toggle" && ALL_OPEN) {
         for (const auto& monitor : MONITORS) {
-            if (const auto overview = scrollOverviewForMonitor(monitor))
+            if (const auto overview = stackOverviewForMonitor(monitor))
                 overview->close();
         }
         return {};
@@ -289,7 +289,7 @@ static SDispatchResult onOverviewDispatcher(std::string arg) {
 }
 
 static SDispatchResult onNavigateDispatcher(std::string arg) {
-    const auto OVERVIEW = activeScrollOverview();
+    const auto OVERVIEW = activeStackOverview();
     if (!OVERVIEW)
         return {};
 
@@ -301,7 +301,7 @@ static SDispatchResult onNavigateDispatcher(std::string arg) {
 }
 
 static SDispatchResult onWindowDispatcher(std::string arg) {
-    const auto OVERVIEW = activeScrollOverview();
+    const auto OVERVIEW = activeStackOverview();
     if (!OVERVIEW)
         return {};
 
@@ -313,15 +313,15 @@ static SDispatchResult onWindowDispatcher(std::string arg) {
 }
 
 static void failNotif(const std::string& reason) {
-    HyprlandAPI::addNotification(SCROLLOVERVIEW_HANDLE, "[scrolloverview] Failure in initialization: " + reason, CHyprColor{1.0, 0.2, 0.2, 1.0}, 5000);
+    HyprlandAPI::addNotification(STACKOVERVIEW_HANDLE, "[stackoverview] Failure in initialization: " + reason, CHyprColor{1.0, 0.2, 0.2, 1.0}, 5000);
 }
 
 // Helper function to find a function by name and ensure it contains one of the requested substrings in its demangled name (to disambiguate overloads).
 static void* findFnOrThrow(const std::string& name, std::initializer_list<std::string_view> demangledNeedles) {
-    auto fns = HyprlandAPI::findFunctionsByName(SCROLLOVERVIEW_HANDLE, name);
+    auto fns = HyprlandAPI::findFunctionsByName(STACKOVERVIEW_HANDLE, name);
     if (fns.empty()) {
         failNotif(std::format("no fns for hook {}", name));
-        throw std::runtime_error(std::format("[scrolloverview] No fns for hook {}", name));
+        throw std::runtime_error(std::format("[stackoverview] No fns for hook {}", name));
     }
 
     if (demangledNeedles.size() == 0 || (demangledNeedles.size() == 1 && demangledNeedles.begin()->empty()))
@@ -340,19 +340,19 @@ static void* findFnOrThrow(const std::string& name, std::initializer_list<std::s
 
     if (matches.empty()) {
         failNotif(std::format("no matching overload for hook {}", name));
-        throw std::runtime_error(std::format("[scrolloverview] No matching overload for hook {}", name));
+        throw std::runtime_error(std::format("[stackoverview] No matching overload for hook {}", name));
     }
 
     if (matches.size() > 1) {
         failNotif(std::format("ambiguous overload for hook {} ({} matches)", name, matches.size()));
-        throw std::runtime_error(std::format("[scrolloverview] Ambiguous overload for hook {}", name));
+        throw std::runtime_error(std::format("[stackoverview] Ambiguous overload for hook {}", name));
     }
 
     return matches[0].address;
 }
 
 // shared core: register / unregister the overview trackpad gesture. used by both the hyprlang
-// keyword and the Lua `scrolloverview.gesture` function so both configure the same gesture system.
+// keyword and the Lua `stackoverview.gesture` function so both configure the same gesture system.
 static std::expected<void, std::string> applyOverviewGesture(size_t fingerCount, eTrackpadGestureDirection direction, const std::string& action, uint32_t modMask,
                                                              float deltaScale, bool disableInhibit) {
     if (fingerCount <= 1 || fingerCount >= 10)
@@ -370,7 +370,7 @@ static std::expected<void, std::string> applyOverviewGesture(size_t fingerCount,
     return std::unexpected(std::format("Invalid gesture: {}", action));
 }
 
-// Lua-facing registrar (scrolloverview.gesture). takes the direction/mods as strings and resolves
+// Lua-facing registrar (stackoverview.gesture). takes the direction/mods as strings and resolves
 // them the same way the keyword does, then defers to applyOverviewGesture.
 static SDispatchResult onRegisterOverviewGesture(size_t fingerCount, const std::string& directionStr, const std::string& action, const std::string& mods, float deltaScale,
                                                  bool disableInhibit) {
@@ -454,7 +454,7 @@ static Hyprlang::CParseResult overviewGestureKeyword(const char* LHS, const char
 }
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
-    SCROLLOVERVIEW_HANDLE = handle;
+    STACKOVERVIEW_HANDLE = handle;
 
     const std::string HASH        = __hyprland_api_get_hash();
     const std::string CLIENT_HASH = __hyprland_api_get_client_hash();
@@ -465,60 +465,59 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     }
 
     g_pScrollRenderWorkspaceHook = HyprlandAPI::createFunctionHook(
-        SCROLLOVERVIEW_HANDLE,
+        STACKOVERVIEW_HANDLE,
         findFnOrThrow("renderWorkspace", {"CHyprRenderer::renderWorkspace(", "IHyprRenderer::renderWorkspace("}),
         rc<void*>(hkRenderWorkspace));
 
     g_pScrollScheduleFrameHook = HyprlandAPI::createFunctionHook(
-        SCROLLOVERVIEW_HANDLE, 
+        STACKOVERVIEW_HANDLE, 
         findFnOrThrow("_ZN7Monitor8CMonitor13scheduleFrameEN10Aquamarine7IOutput19scheduleFrameReasonE", {""}),
         rc<void*>(hkScheduleFrame));
 
     g_pScrollDamageSurfaceHook = HyprlandAPI::createFunctionHook(
-        SCROLLOVERVIEW_HANDLE,
+        STACKOVERVIEW_HANDLE,
         findFnOrThrow("damageSurface", {"CHyprRenderer::damageSurface(", "IHyprRenderer::damageSurface("}),
         rc<void*>(hkDamageSurface));
 
     g_pScrollSendFrameEventsHook = HyprlandAPI::createFunctionHook(
-        SCROLLOVERVIEW_HANDLE,
+        STACKOVERVIEW_HANDLE,
         findFnOrThrow("sendFrameEventsToWorkspace", {"CHyprRenderer::sendFrameEventsToWorkspace(", "IHyprRenderer::sendFrameEventsToWorkspace("}),
         rc<void*>(hkSendFrameEventsToWorkspace));
 
     g_pScrollSurfaceFrameHook = HyprlandAPI::createFunctionHook(
-        SCROLLOVERVIEW_HANDLE,
+        STACKOVERVIEW_HANDLE,
         findFnOrThrow("_ZN18CWLSurfaceResource5frameERKNSt6chrono10time_pointINS0_3_V212steady_clockENS0_8durationIlSt5ratioILl1ELl1000000000EEEEEE", {""}),
         rc<void*>(hkSurfaceFrame));
 
     g_pScrollAddDamageHookB = HyprlandAPI::createFunctionHook(
-        SCROLLOVERVIEW_HANDLE,
+        STACKOVERVIEW_HANDLE,
         findFnOrThrow("addDamageEPK15pixman_region32", {"CMonitor::addDamage"}),
         rc<void*>(hkAddDamageB));
 
     g_pScrollAddDamageHookA = HyprlandAPI::createFunctionHook(
-        SCROLLOVERVIEW_HANDLE,
+        STACKOVERVIEW_HANDLE,
         findFnOrThrow("_ZN7Monitor8CMonitor9addDamageERKN9Hyprutils4Math4CBoxE", {""}),
         rc<void*>(hkAddDamageA));
 
     static auto P = Event::bus()->m_events.render.pre.listen([](PHLMONITOR monitor) {
-        if (const auto overview = scrollOverviewForMonitor(monitor))
+        if (const auto overview = stackOverviewForMonitor(monitor))
             overview->onPreRender();
     });
 
-    ScrollOverview::Config::registerDispatcher("overview", ::onOverviewDispatcher);
-    ScrollOverview::Config::registerDispatcher("navigate", ::onNavigateDispatcher);
-    ScrollOverview::Config::registerDispatcher("window", ::onWindowDispatcher);
-    ScrollOverview::Config::registerGesture(::onRegisterOverviewGesture, ::overviewGestureKeyword);
-    ScrollOverview::Config::registerConfig();
+    StackOverview::Config::registerDispatcher("overview", ::onOverviewDispatcher);
+    StackOverview::Config::registerDispatcher("navigate", ::onNavigateDispatcher);
+    StackOverview::Config::registerDispatcher("window", ::onWindowDispatcher);
+    StackOverview::Config::registerGesture(::onRegisterOverviewGesture, ::overviewGestureKeyword);
+    StackOverview::Config::registerConfig();
 
-    return {"scrolloverview", "A plugin for an overview", "Vaxry, yayuuu", SCROLLOVERVIEW_VERSION};
+    return {"stackoverview", "A plugin for an overview", "Vaxry, yayuuu", STACKOVERVIEW_VERSION};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
-    g_pHyprRenderer->m_renderPass.removeAllOfType("CScrollOverviewPassElement");
 
     g_unloading = true;
-    clearScrollOverviews();
-    disableScrollOverviewHooks();
+    clearStackOverviews();
+    disableStackOverviewHooks();
 
     if (g_pTrackpadGestures)
         g_pTrackpadGestures->clearGestures();

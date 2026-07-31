@@ -6,74 +6,74 @@
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/output/Monitor.hpp>
 
-static std::vector<SP<IOverview>> g_scrollOverviews;
+static std::vector<SP<IOverview>> g_stackOverviews;
 
-const std::vector<SP<IOverview>>& scrollOverviews() {
-    return g_scrollOverviews;
+const std::vector<SP<IOverview>>& stackOverviews() {
+    return g_stackOverviews;
 }
 
-SP<IOverview> scrollOverviewForMonitor(PHLMONITOR monitor) {
+SP<IOverview> stackOverviewForMonitor(PHLMONITOR monitor) {
     if (!monitor)
         return {};
 
-    const auto IT = std::ranges::find_if(g_scrollOverviews, [&monitor](const auto& overview) {
+    const auto IT = std::ranges::find_if(g_stackOverviews, [&monitor](const auto& overview) {
         return overview && overview->pMonitor.lock() == monitor;
     });
-    return IT == g_scrollOverviews.end() ? SP<IOverview>{} : *IT;
+    return IT == g_stackOverviews.end() ? SP<IOverview>{} : *IT;
 }
 
-SP<IOverview> scrollOverviewAt(const Vector2D& point) {
-    const auto IT = std::ranges::find_if(g_scrollOverviews, [&point](const auto& overview) {
+SP<IOverview> stackOverviewAt(const Vector2D& point) {
+    const auto IT = std::ranges::find_if(g_stackOverviews, [&point](const auto& overview) {
         const auto monitor = overview ? overview->pMonitor.lock() : PHLMONITOR{};
         return monitor && monitor->logicalBox().containsPoint(point);
     });
-    return IT == g_scrollOverviews.end() ? SP<IOverview>{} : *IT;
+    return IT == g_stackOverviews.end() ? SP<IOverview>{} : *IT;
 }
 
-SP<IOverview> activeScrollOverview() {
+SP<IOverview> activeStackOverview() {
     if (g_pInputManager) {
-        if (const auto overview = scrollOverviewAt(g_pInputManager->getMouseCoordsInternal()))
+        if (const auto overview = stackOverviewAt(g_pInputManager->getMouseCoordsInternal()))
             return overview;
     }
 
     if (const auto monitor = Desktop::focusState()->monitor()) {
-        if (const auto overview = scrollOverviewForMonitor(monitor))
+        if (const auto overview = stackOverviewForMonitor(monitor))
             return overview;
     }
 
-    if (g_pScrollOverview && std::ranges::find(g_scrollOverviews, g_pScrollOverview) != g_scrollOverviews.end())
-        return g_pScrollOverview;
+    if (g_pStackOverview && std::ranges::find(g_stackOverviews, g_pStackOverview) != g_stackOverviews.end())
+        return g_pStackOverview;
 
-    return g_scrollOverviews.empty() ? SP<IOverview>{} : g_scrollOverviews.front();
+    return g_stackOverviews.empty() ? SP<IOverview>{} : g_stackOverviews.front();
 }
 
 void closeAll() {
-    const auto overviews = g_scrollOverviews;
+    const auto overviews = g_stackOverviews;
     for (const auto& overview : overviews) {
         if (overview)
             overview->close();
     }
 }
 
-void registerScrollOverview(const SP<IOverview>& overview) {
-    if (!overview || std::ranges::find(g_scrollOverviews, overview) != g_scrollOverviews.end())
+void registerStackOverview(const SP<IOverview>& overview) {
+    if (!overview || std::ranges::find(g_stackOverviews, overview) != g_stackOverviews.end())
         return;
 
-    g_scrollOverviews.emplace_back(overview);
-    g_pScrollOverview = overview;
+    g_stackOverviews.emplace_back(overview);
+    g_pStackOverview = overview;
 }
 
-void unregisterScrollOverview(IOverview* overview) {
+void unregisterStackOverview(IOverview* overview) {
     if (!overview)
         return;
 
-    std::erase_if(g_scrollOverviews, [overview](const auto& candidate) { return candidate.get() == overview; });
-    g_pScrollOverview = activeScrollOverview();
+    std::erase_if(g_stackOverviews, [overview](const auto& candidate) { return candidate.get() == overview; });
+    g_pStackOverview = activeStackOverview();
 }
 
-void clearScrollOverviews() {
-    auto overviews = std::move(g_scrollOverviews);
-    g_scrollOverviews.clear();
-    g_pScrollOverview.reset();
+void clearStackOverviews() {
+    auto overviews = std::move(g_stackOverviews);
+    g_stackOverviews.clear();
+    g_pStackOverview.reset();
     overviews.clear();
 }

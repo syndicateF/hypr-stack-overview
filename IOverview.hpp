@@ -43,14 +43,14 @@ class IOverview {
     bool          m_isSwiping = false;
 };
 
-const std::vector<SP<IOverview>>& scrollOverviews();
-SP<IOverview>                     scrollOverviewForMonitor(PHLMONITOR monitor);
-SP<IOverview>                     scrollOverviewAt(const Vector2D& point);
-SP<IOverview>                     activeScrollOverview();
+const std::vector<SP<IOverview>>& stackOverviews();
+SP<IOverview>                     stackOverviewForMonitor(PHLMONITOR monitor);
+SP<IOverview>                     stackOverviewAt(const Vector2D& point);
+SP<IOverview>                     activeStackOverview();
 void                              closeAll();
-void                              registerScrollOverview(const SP<IOverview>& overview);
-void                              unregisterScrollOverview(IOverview* overview);
-void                              clearScrollOverviews();
+void                              registerStackOverview(const SP<IOverview>& overview);
+void                              unregisterStackOverview(IOverview* overview);
+void                              clearStackOverviews();
 
 // Current interaction/render context. The authoritative state is the registry.
-inline SP<IOverview> g_pScrollOverview;
+inline SP<IOverview> g_pStackOverview;

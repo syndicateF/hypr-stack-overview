@@ -3,7 +3,7 @@ set -eu
 
 output=$1
 source_dir=${2:-.}
-version=${SCROLLOVERVIEW_BUILD_VERSION:-}
+version=${STACKOVERVIEW_BUILD_VERSION:-}
 
 if [ -z "$version" ] && git -C "$source_dir" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     version=$(git -C "$source_dir" rev-parse --short=12 HEAD)
@@ -20,7 +20,7 @@ fi
 mkdir -p "$(dirname "$output")"
 temporary="${output}.tmp"
 
-printf '#pragma once\n#define SCROLLOVERVIEW_VERSION "%s"\n' "$version" >"$temporary"
+printf '#pragma once\n#define STACKOVERVIEW_VERSION "%s"\n' "$version" >"$temporary"
 
 if [ -f "$output" ] && cmp -s "$temporary" "$output"; then
     rm -f "$temporary"

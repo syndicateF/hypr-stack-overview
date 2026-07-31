@@ -1,5 +1,5 @@
 {
-    description = "A scrollable overview plugin for Hyprland with optional hyprbars integration";
+    description = "A native 3D stack overview plugin for Hyprland";
 
     inputs = {
         nixpkgs.url = "github:nixos/nixpkgs?ref=nixos-unstable";
@@ -28,8 +28,8 @@
             }: let
                 hl = hyprland.packages.${system}.hyprland;
             in {
-                packages.scrolloverview = pkgs.stdenv.mkDerivation {
-                    pname = "hyprland-scroll-overview";
+                packages.stackoverview = pkgs.stdenv.mkDerivation {
+                    pname = "hypr-stack-overview";
                     version = self.shortRev or self.dirtyShortRev or "unknown";
                     src = ./.;
 
@@ -47,7 +47,7 @@
 
                     buildPhase = ''
                         runHook preBuild
-                        export SCROLLOVERVIEW_BUILD_VERSION="${self.shortRev or self.dirtyShortRev or "unknown"}"
+                        export STACKOVERVIEW_BUILD_VERSION="${self.shortRev or self.dirtyShortRev or "unknown"}"
                         make all
                         runHook postBuild
                     '';
@@ -55,17 +55,17 @@
                     installPhase = ''
                         runHook preInstall
                         mkdir -p "$out/lib"
-                        cp libscrolloverview.so "$out/lib/libscrolloverview.so"
+                        cp stackoverview.so "$out/lib/libstackoverview.so"
                         runHook postInstall
                     '';
                 };
 
-                packages.default = config.packages.scrolloverview;
+                packages.default = config.packages.stackoverview;
 
                 devShells.default = pkgs.mkShell {
-                    name = "hyprland-scroll-overview-dev";
+                    name = "hypr-stack-overview-dev";
 
-                    inputsFrom = [config.packages.scrolloverview];
+                    inputsFrom = [config.packages.stackoverview];
 
                     nativeBuildInputs = with pkgs; [
                         meson

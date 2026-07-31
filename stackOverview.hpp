@@ -23,16 +23,14 @@
 class CMonitor;
 struct wl_event_source;
 
-class CScrollOverview : public IOverview {
+class CStackOverview : public IOverview {
   public:
-    CScrollOverview(PHLWORKSPACE startedOn_, bool swipe = false, PHLMONITOR monitor = {});
-    ~CScrollOverview() override;
+    CStackOverview(PHLWORKSPACE startedOn_, bool swipe = false, PHLMONITOR monitor = {});
+    ~CStackOverview() override;
 
     void         render() override;
     void         damage() override;
     void         requestInputFrame() override;
-    void         markBlurDirty();
-    void         markBackdropBlurDirty();
     void         onDamageReported() override;
     bool         shouldHandleSurfaceDamage(SP<CWLSurfaceResource> surface) override;
     bool         shouldAllowSurfaceFrame(SP<CWLSurfaceResource> surface, const Time::steady_tp& now) override;
@@ -60,18 +58,13 @@ class CScrollOverview : public IOverview {
     void   redrawAll(bool forcelowres = false);
     void   onWorkspaceChange();
     void   renderGlobalWallpaper(PHLMONITOR monitor, const Time::steady_tp& now);
-    void   renderWallpaperLayers(PHLMONITOR monitor, const CBox& workspaceBox, float renderScale, const Time::steady_tp& now, float alpha = 1.F);
-    void   updateBackdropBlurCache(PHLMONITOR monitor, int wallpaperMode, const Time::steady_tp& now);
-    void   renderBackdropBlurCache(PHLMONITOR monitor);
-    void   renderWorkspaceBackground(PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, int wallpaperMode, const Time::steady_tp& now);
-    void   renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, int wallpaperMode, const Time::steady_tp& now);
-    bool   hasVisiblePrecomputedBlurWindow(PHLMONITOR monitor, size_t activeIdx, float workspacePitch, float renderScale) const;
+    void   renderWorkspaceBackground(PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
+    void   renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
     void   renderWindowLive(PHLMONITOR monitor, PHLWINDOW window, const CBox& windowBox, float renderScale, const Time::steady_tp& now, const CBox* workspaceBox = nullptr,
-                             bool dragged = false);
+                             bool dragged = false, float opacity = 1.F);
     void   renderDraggedWindow(PHLMONITOR monitor, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
     void   renderPinnedFloatingWindows(PHLMONITOR monitor, float overviewScale, const Time::steady_tp& now);
     void   moveViewportWorkspace(bool up);
-    void   trackpadSwipeLayout(const PHLWORKSPACE target, const double delta);
     void   trackpadSwipeWorkspace(const double delta);
     void   finishWorkspaceScrollFollow();
     double trackpadWorkspaceScrollOffset(PHLMONITOR monitor, float renderScale);
@@ -87,12 +80,11 @@ class CScrollOverview : public IOverview {
     CBox   workspaceOverviewVisibleBox(size_t workspaceIdx, const CBox& workspaceBox, float renderScale, PHLMONITOR monitor) const;
     float      workspaceOverviewOffset(size_t workspaceIdx, size_t activeIdx, float workspacePitch) const;
     float      workspaceOverviewLogicalOffset(size_t workspaceIdx, size_t activeIdx, float workspacePitch) const;
-    float      workspaceOverviewAlpha(size_t workspaceIdx) const;
     PHLWINDOW windowAtOverviewPoint(const Vector2D& point, size_t* workspaceIdx = nullptr) const;
     PHLWINDOW windowAtOverviewCursor(size_t* workspaceIdx = nullptr);
     PHLWINDOW windowAtOverviewCursorOnWorkspace(size_t workspaceIdx, const PHLWINDOW& ignoredWindow = nullptr, CBox* windowBox = nullptr) const;
     CDropIndicator::SDropAnchor dropAnchorAtOverviewCursorOnWorkspace(size_t workspaceIdx, const PHLWINDOW& ignoredWindow = nullptr,
-                                                                      CScrollOverview* dragContext = nullptr);
+                                                                      CStackOverview* dragContext = nullptr);
     PHLWORKSPACE workspaceAtOverviewPoint(const Vector2D& point, size_t* workspaceIdx = nullptr) const;
     PHLWORKSPACE workspaceAtOverviewDropPoint(const Vector2D& point, size_t* workspaceIdx = nullptr, const PHLWINDOW& draggedWindow = nullptr) const;
     PHLWORKSPACE workspaceAtOverviewCursor(size_t* workspaceIdx = nullptr) const;
@@ -109,24 +101,15 @@ class CScrollOverview : public IOverview {
     void      beginWindowResize();
     void      updateWindowResize();
     void      endWindowResize();
-    void      updateScrollingPan();
-    void      beginScrollingPan(PHLWORKSPACE workspace);
-    void      endScrollingPan();
-    void      focusMostVisibleScrollingWindow(const PHLWORKSPACE& workspace);
-    bool      moveScrollingColumnSelection(bool next);
-    bool      moveScrollingStackSelection(bool next);
+
     void   forceSurfaceVisibility(SP<CWLSurfaceResource> surface);
     void   forceWindowSurfaceVisibility(PHLWINDOW window);
-    void   forceWindowVisible(PHLWINDOW window);
+    void   forceWindowVisible(PHLWINDOW window, float opacity = 1.F);
     void   forceLayersAboveFullscreen();
     void   restoreForcedSurfaceVisibility();
     void   restoreForcedWindowVisibility();
     void   restoreForcedLayerVisibility();
-    void   applyWorkspaceAnimationOverrides();
-    void   restoreWorkspaceAnimationOverrides();
-    void   forceWorkspaceAlphaVisible();
-    void   forceWorkspaceWindowsDecoRecalc(const PHLWORKSPACE& workspace);
-    void   emitFullscreenVisibilityState(PHLWINDOW window, bool hideFullscreen);
+void   emitFullscreenVisibilityState(PHLWINDOW window, bool hideFullscreen);
     void   applyInputConfigOverrides();
     void   restoreInputConfigOverrides();
     void   transferSharedStateOwnership();
@@ -147,13 +130,8 @@ class CScrollOverview : public IOverview {
 
     size_t viewportCurrentWorkspace = 0;
     bool   rebuildPending           = false;
-    bool   overviewBlurDirty        = true;
-    bool   backdropBlurDirty        = true;
-    bool   overviewBlurStateValid   = false;
     float  lastOverviewBlurScale    = 1.F;
-    int    lastBackdropWallpaperMode = -1;
     Vector2D lastOverviewBlurViewOffset = Vector2D{};
-    SP<Render::IFramebuffer> backdropBlurFB;
 
     struct SWorkspaceImage {
         PHLWORKSPACE              pWorkspace;
@@ -178,8 +156,7 @@ class CScrollOverview : public IOverview {
     PHLWINDOWREF                     closeOnWindow;
     PHLWINDOWREF                     dragActiveWindow;
     PHLWORKSPACEREF                  dragOriginalWorkspace;
-    PHLWORKSPACEREF                  scrollingPanWorkspace;
-    PHLWINDOWREF                     scrollingPanInitialWindow;
+
     PHLWINDOWREF                     resizePendingWindow;
     PHLWINDOWREF                     resizeActiveWindow;
 
@@ -190,7 +167,7 @@ class CScrollOverview : public IOverview {
     Vector2D                         dragOriginalTapeTranslation = Vector2D{};
     Vector2D                         resizeStartMouseLocal = Vector2D{};
     Vector2D                         resizeLastMouseLocal  = Vector2D{};
-    Vector2D                         scrollingPanLastMouseLocal = Vector2D{};
+
     CBox                             dragOriginalBox            = CBox{};
     CBox                             dragOriginalVisualBox      = CBox{};
     CBox                             dragOriginalOverviewBox    = CBox{};
@@ -201,7 +178,7 @@ class CScrollOverview : public IOverview {
     Layout::eRectCorner              resizeCorner           = Layout::CORNER_NONE;
     bool                             dragPendingPrimary    = false;
     bool                             resizePointerDown     = false;
-    bool                             scrollingPanPointerDown = false;
+
     bool                             submapMouseClickPending = false;
     bool                             dragStartedTiled      = false;
     bool                             emittingFullscreenVisibilityState = false;
@@ -226,7 +203,6 @@ class CScrollOverview : public IOverview {
     std::unordered_map<WORKSPACEID, PHLWINDOWREF> rememberedSelection;
     SWorkspaceInsertTransition       workspaceInsertTransition;
     PHLWORKSPACEREF                  pendingRemovedWorkspace;
-    ScrollOverview::Config::ELayout  layout = ScrollOverview::Config::ELayout::VERTICAL;
 
     struct SForcedSurfaceVisibility {
         WP<CWLSurfaceResource> surface;
@@ -247,22 +223,14 @@ class CScrollOverview : public IOverview {
     };
     std::vector<SForcedLayerVisibility> forcedLayerVisibility;
 
-    struct SWorkspaceAnimationConfig {
-        std::string                                      name;
-        Hyprutils::Animation::SAnimationPropertyConfig   config;
-    };
-    std::vector<SWorkspaceAnimationConfig> savedWorkspaceAnimationConfigs;
-    bool                                   workspaceAnimationsOverridden = false;
-    bool                                   sharedStateOwner = false;
+bool                                   sharedStateOwner = false;
 
     PHLWORKSPACE                     startedOn;
 
     PHLANIMVAR<float>                scale;
     PHLANIMVAR<Vector2D>             viewOffset;
     PHLANIMVAR<float>                workspaceInsertProgress;
-    PHLANIMVAR<float>                workspaceInsertFadeProgress;
-    SP<Hyprutils::Animation::SAnimationPropertyConfig> workspaceInsertFadeConfig;
-    SP<Hyprutils::Animation::SAnimationPropertyConfig> workspaceRemoveFadeConfig;
+
     Time::steady_tp                  lastRealtimePreviewFrame = {};
     Time::steady_tp                  realtimePreviewTimerDue = {};
     wl_event_source*                 realtimePreviewTimer = nullptr;
@@ -293,6 +261,4 @@ class CScrollOverview : public IOverview {
     bool                             trackpadTapeFollowing        = false;
     bool                             trackpadGestureSettlePending = false;
     double                           trackpadGestureSettleOffset  = 0.0;
-
-    friend class CScrollOverviewPassElement;
 };

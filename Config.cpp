@@ -20,7 +20,7 @@ extern "C" {
 
 namespace {
 
-ScrollOverview::Config::TGestureRegistrar g_gestureRegistrar   = nullptr;
+StackOverview::Config::TGestureRegistrar g_gestureRegistrar   = nullptr;
 
 int dispatcherFactoryLua(lua_State* L, std::string_view name);
 
@@ -33,7 +33,7 @@ struct SDispatcher {
     std::string_view                    typeArgError;
     std::string_view                    invalidArgError;
     TArgValidator                       argValidator = nullptr;
-    ScrollOverview::Config::TDispatcher dispatcher   = nullptr;
+    StackOverview::Config::TDispatcher dispatcher   = nullptr;
     lua_CFunction                       luaFunction  = nullptr;
 
     bool isArgValid(const std::string_view arg) const {
@@ -86,7 +86,7 @@ int runDispatcherNow(lua_State* L, const SDispatcher& dispatcher, const char* ar
 }
 
 void pushDispatcherBindAction(lua_State* L, const char* name, const char* arg) {
-    const std::string CODE = "return function() return hl.plugin.scrolloverview._dispatch(\"" + std::string{name} + "\", \"" + std::string{arg} + "\") end";
+    const std::string CODE = "return function() return hl.plugin.stackoverview._dispatch(\"" + std::string{name} + "\", \"" + std::string{arg} + "\") end";
 
     if (luaL_loadstring(L, CODE.c_str()) != LUA_OK)
         lua_error(L);
@@ -165,7 +165,7 @@ int configureLua(lua_State* L) {
     lua_newtable(L);
     lua_newtable(L);
     lua_pushvalue(L, CONFIG);
-    lua_setfield(L, -2, "scrolloverview");
+    lua_setfield(L, -2, "stackoverview");
     lua_setfield(L, -2, "plugin");
 
     if (lua_pcall(L, 1, 0, 0) != LUA_OK) {
@@ -228,10 +228,10 @@ int gestureLua(lua_State* L) {
 
 }
 
-namespace ScrollOverview::Config {
+namespace StackOverview::Config {
 
 void registerDispatcher(const std::string& name, TDispatcher dispatcher) {
-    HyprlandAPI::addDispatcherV2(SCROLLOVERVIEW_HANDLE, "scrolloverview:" + name, dispatcher);
+    HyprlandAPI::addDispatcherV2(STACKOVERVIEW_HANDLE, "stackoverview:" + name, dispatcher);
 
     if (::Config::mgr()->type() != ::Config::CONFIG_LUA)
         return;
@@ -241,66 +241,60 @@ void registerDispatcher(const std::string& name, TDispatcher dispatcher) {
         return;
 
     DISPATCHER->dispatcher = dispatcher;
-    HyprlandAPI::addLuaFunction(SCROLLOVERVIEW_HANDLE, "scrolloverview", std::string{DISPATCHER->name}, DISPATCHER->luaFunction);
+    HyprlandAPI::addLuaFunction(STACKOVERVIEW_HANDLE, "stackoverview", std::string{DISPATCHER->name}, DISPATCHER->luaFunction);
 }
 
 void registerGesture(TGestureRegistrar gestureRegistrar, TGestureKeyword gestureKeyword) {
-    HyprlandAPI::addConfigKeyword(SCROLLOVERVIEW_HANDLE, "scrolloverview-gesture", gestureKeyword, {});
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wdeprecated-declarations"
+    HyprlandAPI::addConfigKeyword(STACKOVERVIEW_HANDLE, "stackoverview-gesture", gestureKeyword, {});
+#pragma GCC diagnostic pop
 
     if (::Config::mgr()->type() != ::Config::CONFIG_LUA)
         return;
 
     g_gestureRegistrar = gestureRegistrar;
-    HyprlandAPI::addLuaFunction(SCROLLOVERVIEW_HANDLE, "scrolloverview", "gesture", ::gestureLua);
+    HyprlandAPI::addLuaFunction(STACKOVERVIEW_HANDLE, "stackoverview", "gesture", ::gestureLua);
 }
 
 static void registerLuaFunctions() {
     if (::Config::mgr()->type() != ::Config::CONFIG_LUA)
         return;
 
-    HyprlandAPI::addLuaFunction(SCROLLOVERVIEW_HANDLE, "scrolloverview", "_dispatch", ::runDispatcherActionLua);
-    HyprlandAPI::addLuaFunction(SCROLLOVERVIEW_HANDLE, "scrolloverview", "configure", ::configureLua);
+    HyprlandAPI::addLuaFunction(STACKOVERVIEW_HANDLE, "stackoverview", "_dispatch", ::runDispatcherActionLua);
+    HyprlandAPI::addLuaFunction(STACKOVERVIEW_HANDLE, "stackoverview", "configure", ::configureLua);
 }
 
 static void registerConfigValues() {
     using namespace ::Config::Values;
 
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:gesture_distance", "gesture distance in pixels", 200, SIntValueOptions{.min = 1}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CFloatValue>("plugin:scrolloverview:scale", "overview scale", 0.5F, SFloatValueOptions{.min = 0.1F, .max = 0.9F}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:workspace_gap", "gap between overview workspaces", 0, SIntValueOptions{.min = 0}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CStringValue>("plugin:scrolloverview:layout", "overview layout", Hyprlang::STRING{"vertical"}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:input:scroll_event_delay", "minimum delay (ms) between discrete scroll steps (wheel workspace nav and trackpad focus stepping)", 200, SIntValueOptions{.min = 0}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CFloatValue>("plugin:scrolloverview:input:touchpad_scroll_factor", "overview touchpad scroll factor", 1.F,
+
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CFloatValue>("plugin:stackoverview:scale", "overview scale", 0.5F, SFloatValueOptions{.min = 0.1F, .max = 0.9F}));
+
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CFloatValue>("plugin:stackoverview:inactive_scale", "inactive workspace scale limit", 0.7F, SFloatValueOptions{.min = 0.1F, .max = 1.0F}));
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CFloatValue>("plugin:stackoverview:inactive_gap_compression", "inactive gap compression limit", 0.3F, SFloatValueOptions{.min = 0.0F, .max = 1.0F}));
+
+
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CIntValue>("plugin:stackoverview:input:scroll_event_delay", "minimum delay (ms) between discrete scroll steps (wheel workspace nav and trackpad focus stepping)", 200, SIntValueOptions{.min = 0}));
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CFloatValue>("plugin:stackoverview:input:touchpad_scroll_factor", "overview touchpad scroll factor", 1.F,
                                                           SFloatValueOptions{.min = 0.F}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:input:left_handed", "overview left handed mouse buttons, 2 follows input:left_handed", 2,
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CIntValue>("plugin:stackoverview:input:left_handed", "overview left handed mouse buttons, 2 follows input:left_handed", 2,
                                                         SIntValueOptions{.min = 0, .max = 2}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:input:scrolling_mode", "overview mouse wheel behavior", 0,
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CIntValue>("plugin:stackoverview:input:scrolling_mode", "overview mouse wheel behavior", 0,
                                                         SIntValueOptions{.min = 0, .max = 3}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:input:drag_mode", "overview mouse drag behavior", 0,
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CIntValue>("plugin:stackoverview:input:drag_mode", "overview mouse drag behavior", 0,
                                                         SIntValueOptions{.min = 0, .max = 1}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:input:drag_threshold", "overview drag threshold", 10,
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CIntValue>("plugin:stackoverview:input:drag_threshold", "overview drag threshold", 10,
                                                         SIntValueOptions{.min = 0}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:wallpaper", "wallpaper mode", 0, SIntValueOptions{.min = 0, .max = 2}));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE, makeShared<CBoolValue>("plugin:scrolloverview:blur", "blur the overview wallpaper", false));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CBoolValue>("plugin:scrolloverview:shadow:enabled", "draw a shadow around each workspace card", false));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:shadow:range", "workspace card shadow range", -1));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CIntValue>("plugin:scrolloverview:shadow:render_power", "workspace card shadow render power", -1));
-    HyprlandAPI::addConfigValueV2(SCROLLOVERVIEW_HANDLE,
-                                  makeShared<CGradientValue>("plugin:scrolloverview:shadow:color", "workspace card shadow color", -1));
 }
 
 void registerConfig() {
@@ -308,26 +302,23 @@ void registerConfig() {
     registerConfigValues();
     HyprlandAPI::reloadConfig();
 }
-
-int getGestureDistance() {
-    return std::max<int>(1, getValue<int>("plugin:scrolloverview:gesture_distance"));
-}
-
 float getScale() {
-    return std::clamp(getValue<float>("plugin:scrolloverview:scale"), 0.1F, 0.9F);
+    return std::clamp(getValue<float>("plugin:stackoverview:scale"), 0.1F, 0.9F);
 }
 
-int getWorkspaceGap() {
-    return std::max<int>(0, getValue<int>("plugin:scrolloverview:workspace_gap"));
+
+
+float getInactiveScale() {
+    return std::clamp(getValue<float>("plugin:stackoverview:inactive_scale"), 0.1F, 1.0F);
 }
 
-ELayout getLayout() {
-    const auto LAYOUT = getValue<std::string>("plugin:scrolloverview:layout");
-    return LAYOUT == "horizontal" ? ELayout::HORIZONTAL : ELayout::VERTICAL;
+float getInactiveGapCompression() {
+    return std::clamp(getValue<float>("plugin:stackoverview:inactive_gap_compression"), 0.0F, 1.0F);
 }
+
 
 bool getLeftHanded() {
-    const auto LEFT_HANDED = getValue<int>("plugin:scrolloverview:input:left_handed");
+    const auto LEFT_HANDED = getValue<int>("plugin:stackoverview:input:left_handed");
     if (LEFT_HANDED <= 1)
         return LEFT_HANDED != 0;
 
@@ -335,51 +326,29 @@ bool getLeftHanded() {
 }
 
 int getDragMode() {
-    return std::clamp(getValue<int>("plugin:scrolloverview:input:drag_mode"), 0, 1);
+    return std::clamp(getValue<int>("plugin:stackoverview:input:drag_mode"), 0, 1);
 }
 
 int getDragThreshold() {
-    return std::max<int>(0, getValue<int>("plugin:scrolloverview:input:drag_threshold"));
+    return std::max<int>(0, getValue<int>("plugin:stackoverview:input:drag_threshold"));
 }
 
 float getTouchpadScrollFactor() {
     static constexpr float OVERVIEWTOUCHPADSCROLLFACTOR = 1.5F;
 
     return OVERVIEWTOUCHPADSCROLLFACTOR * std::max<float>(0.F, getValue<float>("input:touchpad:scroll_factor")) *
-        std::max<float>(0.F, getValue<float>("plugin:scrolloverview:input:touchpad_scroll_factor"));
+        std::max<float>(0.F, getValue<float>("plugin:stackoverview:input:touchpad_scroll_factor"));
 }
 
-static EScrollAction defaultVerticalScrollAction(ELayout layout) {
-    return layout == ELayout::HORIZONTAL ? EScrollAction::COLUMN : EScrollAction::WORKSPACE;
-}
 
-EScrollAction getVerticalScrollAction(ELayout layout) {
-    const auto MODE = std::clamp(getValue<int>("plugin:scrolloverview:input:scrolling_mode"), 0, 3);
 
-    switch (MODE) {
-        case 1: return defaultVerticalScrollAction(layout) == EScrollAction::WORKSPACE ? EScrollAction::COLUMN : EScrollAction::WORKSPACE;
-        case 2: return EScrollAction::WORKSPACE;
-        case 3: return EScrollAction::COLUMN;
-        case 0:
-        default: return defaultVerticalScrollAction(layout);
-    }
-}
 
-EScrollAction getHorizontalScrollAction(ELayout layout) {
-    return getVerticalScrollAction(layout) == EScrollAction::WORKSPACE ? EScrollAction::COLUMN : EScrollAction::WORKSPACE;
-}
 
 int getScrollEventDelay() {
-    return std::max<int>(0, getValue<int>("plugin:scrolloverview:input:scroll_event_delay"));
+    return std::max<int>(0, getValue<int>("plugin:stackoverview:input:scroll_event_delay"));
 }
 
-int getWallpaperMode() {
-    return std::clamp<int>(getValue<int>("plugin:scrolloverview:wallpaper"), 0, 2);
-}
 
-bool getBlur() {
-    return getValue<bool>("plugin:scrolloverview:blur");
-}
 
 ::Config::CCssGapData getCssGapData(const std::string& name) {
     auto& VALUE = valueRef<::Config::IComplexConfigValue>(name);
@@ -391,27 +360,6 @@ bool getBlur() {
         return {};
 
     return *GAPS;
-}
-
-int getShadowEnabled() {
-    return getValue<bool>("plugin:scrolloverview:shadow:enabled") ? 1 : 0;
-}
-
-int getShadowRange() {
-    return getValue<int>("plugin:scrolloverview:shadow:range");
-}
-
-int getShadowRenderPower() {
-    return getValue<int>("plugin:scrolloverview:shadow:render_power");
-}
-
-std::optional<::Config::CGradientValueData> getShadowColor() {
-    constexpr auto NAME = "plugin:scrolloverview:shadow:color";
-
-    if (!::Config::mgr()->getConfigValue(NAME).setByUser)
-        return std::nullopt;
-
-    return getValue<::Config::CGradientValueData>(NAME);
 }
 
 }

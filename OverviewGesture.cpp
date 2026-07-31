@@ -1,6 +1,6 @@
 #include "OverviewGesture.hpp"
 
-#include "scrollOverview.hpp"
+#include "stackOverview.hpp"
 
 #include <algorithm>
 #include <hyprland/src/Compositor.hpp>
@@ -17,21 +17,20 @@ void COverviewGesture::begin(const ITrackpadGesture::STrackpadGestureBegin& e) {
     if (!MONITOR)
         return;
 
-    auto       overview = scrollOverviewForMonitor(MONITOR);
+    auto       overview = stackOverviewForMonitor(MONITOR);
 
     if (!overview) {
-        if (!ensureScrollOverviewHooks())
+        if (!ensureStackOverviewHooks())
             return;
 
-        overview = makeShared<CScrollOverview>(MONITOR->m_activeWorkspace, true, MONITOR);
-        registerScrollOverview(overview);
+        overview = makeShared<CStackOverview>(MONITOR->m_activeWorkspace, true, MONITOR);
+        registerStackOverview(overview);
     } else {
-        overview->selectHoveredWorkspace();
         overview->setClosing(true);
     }
 
     m_overview          = overview;
-    g_pScrollOverview = overview;
+    g_pStackOverview = overview;
 }
 
 void COverviewGesture::update(const ITrackpadGesture::STrackpadGestureUpdate& e) {
@@ -58,7 +57,7 @@ void COverviewGesture::end(const ITrackpadGesture::STrackpadGestureEnd& e) {
         OVERVIEW->onSwipeEnd();
 
     // Re-check the same instance since onSwipeEnd can finish its close.
-    if (std::ranges::find(scrollOverviews(), OVERVIEW) != scrollOverviews().end())
+    if (std::ranges::find(stackOverviews(), OVERVIEW) != stackOverviews().end())
         OVERVIEW->resetSwipe();
     m_overview.reset();
 }

@@ -11,22 +11,14 @@
 #include <type_traits>
 #include <unordered_map>
 
-namespace ScrollOverview::Config {
+namespace StackOverview::Config {
 
 using TDispatcher       = SDispatchResult (*)(std::string);
 using TGestureKeyword   = Hyprlang::CParseResult (*)(const char* LHS, const char* RHS);
 using TGestureRegistrar   = SDispatchResult (*)(size_t fingerCount, const std::string& direction, const std::string& action, const std::string& mods, float deltaScale,
                                                 bool disableInhibit);
 
-enum class ELayout {
-    VERTICAL,
-    HORIZONTAL,
-};
 
-enum class EScrollAction {
-    WORKSPACE,
-    COLUMN,
-};
 
 void registerDispatcher(const std::string& name, TDispatcher dispatcher);
 void registerGesture(TGestureRegistrar gestureRegistrar, TGestureKeyword gestureKeyword);
@@ -83,23 +75,16 @@ void setValue(const std::string& name, const T& value) {
         *getValuePtr<TValue>(name) = value;
 }
 
-int           getGestureDistance();
+
 float         getScale();
-int           getWorkspaceGap();
-ELayout       getLayout();
+
+float         getInactiveScale();
+float         getInactiveGapCompression();
 int           getScrollEventDelay();
 bool          getLeftHanded();
 int           getDragMode();
 int           getDragThreshold();
 float         getTouchpadScrollFactor();
-EScrollAction getVerticalScrollAction(ELayout layout);
-EScrollAction getHorizontalScrollAction(ELayout layout);
-int           getWallpaperMode();
-bool          getBlur();
-::Config::CCssGapData getCssGapData(const std::string& name);
-int          getShadowEnabled();
-int          getShadowRange();
-int          getShadowRenderPower();
-std::optional<::Config::CGradientValueData> getShadowColor();
 
+::Config::CCssGapData getCssGapData(const std::string& name);
 }
