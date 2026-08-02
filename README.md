@@ -1,4 +1,4 @@
-https://github.com/user-attachments/assets/adc78c3d-09b5-41bd-96f0-426079588b2b
+https://github.com/user-attachments/assets/4eb7bde1-139b-452e-89c8-0fa4f44fb170
 
 Originally created by [yayuu](https://github.com/yayuuu/hyprland-scroll-overview). This repository contains extensive modifications.
 
