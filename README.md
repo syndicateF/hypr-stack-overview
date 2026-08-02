@@ -1,5 +1,3 @@
-<video src=".assets/2026-08-02-160816.mp4" controls="controls" width="100%"></video>
-
 Originally created by [yayuu](https://github.com/yayuuu/hyprland-scroll-overview). This repository contains extensive modifications.
 
 ## Installation
