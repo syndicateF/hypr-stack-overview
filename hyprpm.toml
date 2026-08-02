@@ -3,8 +3,8 @@ name = "hypr-stack-overview"
 authors = ["darko-bunny"]
 
 [stackoverview]
-description = "A native 3D stack overview plugin for Hyprland."
-authors = ["darko-bunny"]
+description = "A 3D stack overview plugin for Hyprland."
+authors = ["darko-bunny & yayuuu"]
 output = "stackoverview.so"
 build = [
     "make all",
