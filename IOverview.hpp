@@ -8,13 +8,16 @@
 #include <vector>
 
 class CWLSurfaceResource;
+namespace Render {
+    class CRenderContext;
+}
 
 class IOverview {
   public:
     IOverview()          = default;
     virtual ~IOverview() = default;
 
-    virtual void  render()           = 0;
+    virtual void  render(Render::CRenderContext& ctx) = 0;
     virtual void  damage()           = 0;
     virtual void  requestInputFrame() = 0;
     virtual void  onDamageReported() = 0;

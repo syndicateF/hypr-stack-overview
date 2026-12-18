@@ -23,9 +23,9 @@
 #include <hyprland/src/config/shared/complex/ComplexDataTypes.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/animation/AnimationManager.hpp>
-#include <hyprland/src/managers/EventManager.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
-#include <hyprland/src/managers/KeybindManager.hpp>
+#include <hyprland/src/keybinds/Manager.hpp>
 #include <hyprland/src/managers/SeatManager.hpp>
 #include <hyprland/src/layout/LayoutManager.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
@@ -36,7 +36,11 @@
 #include <hyprland/src/pointer/cursor/CursorShapeOverrideController.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/view/Group.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+#include <hyprland/src/desktop/view/window/WindowGroupMembership.hpp>
+#include <hyprland/src/workspace/RegularWorkspace.hpp>
+
 #include <hyprland/src/desktop/view/WLSurface.hpp>
 #include <hyprland/src/desktop/view/LayerSurface.hpp>
 #include <hyprland/src/desktop/view/Popup.hpp>
@@ -109,11 +113,11 @@ static xkb_keysym_t getOverviewKeysym(const IKeyboard::SKeyEvent& event) {
 }
 
 static bool hasOverviewSubmap() {
-    return g_pKeybindManager && std::ranges::any_of(g_pKeybindManager->m_keybinds, [](const auto& keybind) { return keybind && keybind->submap.name == OVERVIEW_SUBMAP; });
+    return Keybinds::mgr() && Keybinds::mgr()->registry().hasSubmap(OVERVIEW_SUBMAP);
 }
 
 static bool isOverviewSubmapActive() {
-    return g_pKeybindManager && g_pKeybindManager->getCurrentSubmap().name == OVERVIEW_SUBMAP;
+    return Config::Actions::state() && Config::Actions::state()->m_currentSubmap == OVERVIEW_SUBMAP;
 }
 
 static bool isTopLayerFocused(PHLMONITOR monitor) {
@@ -165,8 +169,8 @@ static PHLWINDOW getOverviewWindowToShow(const PHLWINDOW& window) {
     if (!window)
         return nullptr;
 
-    if (window->m_group)
-        return window->m_group->current();
+    if (window->grouping().group())
+        return window->grouping().group()->current();
 
     return window;
 }
@@ -177,7 +181,7 @@ static bool shouldShowOverviewWindow(const PHLWINDOW& window) {
     if (!validMapped(WINDOW))
         return false;
 
-    if (WINDOW->m_pinned && WINDOW->m_isFloating)
+    if (bool(WINDOW->m_state & Desktop::View::WINDOW_STATE_PINNED) && WINDOW->isFloating())
         return false;
 
     return true;
@@ -189,7 +193,7 @@ static bool shouldShowPinnedFloatingOverviewWindow(const PHLWINDOW& window) {
     if (!validMapped(WINDOW))
         return false;
 
-    if (!WINDOW->m_pinned || !WINDOW->m_isFloating)
+    if (!bool(WINDOW->m_state & Desktop::View::WINDOW_STATE_PINNED) || !WINDOW->isFloating())
         return false;
 
     return true;
@@ -230,16 +234,14 @@ static bool windowHasOverviewAnimation(const PHLWINDOW& window) {
     if (!window)
         return false;
 
-    return window->positionAnimation()->isBeingAnimated() || window->sizeAnimation()->isBeingAnimated() || window->m_alpha.isBeingAnimated() ||
-        window->m_borderFadeAnimationProgress->isBeingAnimated() || window->m_borderAngleAnimationProgress->isBeingAnimated() || window->m_dimPercent->isBeingAnimated() ||
-        window->m_shadowFadeAnimationProgress->isBeingAnimated();
+    return window->positionAnimation()->isBeingAnimated() || window->sizeAnimation()->isBeingAnimated() || window->presentation().alpha().isBeingAnimated();
 }
 
 static bool layerHasOverviewAnimation(const PHLLS& layer) {
     if (!Desktop::View::validMapped(layer))
         return false;
 
-    return layer->positionAnimation()->isBeingAnimated() || layer->sizeAnimation()->isBeingAnimated() || layer->m_alpha.isBeingAnimated();
+    return layer->positionAnimation()->isBeingAnimated() || layer->sizeAnimation()->isBeingAnimated() || layer->alpha().isBeingAnimated();
 }
 
 static float stackCompressOffset(float linearOffset, float screenExtent) {
@@ -276,9 +278,17 @@ static CBox getOverviewBox(CBox box, PHLMONITOR monitor, float scale, const Vect
 
     const float screenExtent = (monitor->m_size).y * MONITORSCALE;
 
-    const float compressedOffset = stackCompressOffset(linearOffset, screenExtent);
+    float compressedOffset = 0.F;
+    float depthScale       = 1.F;
 
-    const float depthScale     = stackDepthScale(linearOffset, screenExtent);
+    if (StackOverview::Config::getLayout() == "vertical") {
+        compressedOffset = linearOffset;
+        depthScale       = 1.F;
+    } else {
+        compressedOffset = stackCompressOffset(linearOffset, screenExtent);
+        depthScale       = stackDepthScale(linearOffset, screenExtent);
+    }
+
     const float effectiveScale = scale * depthScale;
 
     box = {box.pos() * MONITORSCALE, box.size() * MONITORSCALE};
@@ -312,7 +322,7 @@ static CBox getOverviewDragWindowBox(const PHLWINDOW& window, PHLMONITOR monitor
         return {};
 
     const auto TARGET = window->layoutTarget();
-    if (window->m_group && TARGET)
+    if (window->grouping().group() && TARGET)
         return getOverviewGlobalBox(TARGET->position(), monitor, scale, viewOffset, offset, round);
 
     return getOverviewWindowBox(window, monitor, scale, viewOffset, offset, round);
@@ -672,18 +682,7 @@ static Layout::Tiled::CScrollingAlgorithm* overviewScrollingAlgorithmForTarget(c
 }
 
 static CBox getOverviewWorkspaceUsableBox(const PHLWORKSPACE& workspace, PHLMONITOR monitor, float scale, const Vector2D& viewOffset, float offset) {
-    if (!workspace || !monitor)
-        return {};
-
-    if (!workspace->m_space)
-        return getOverviewWorkspaceBox(monitor, scale, viewOffset, offset);
-
-    auto USABLE = workspace->m_space->workArea();
-    USABLE.translate(-monitor->m_position);
-    USABLE.w = std::max(USABLE.w, 1.0);
-    USABLE.h = std::max(USABLE.h, 1.0);
-
-    return getOverviewBox(USABLE, monitor, scale, viewOffset, offset);
+    return getOverviewWorkspaceBox(monitor, scale, viewOffset, offset);
 }
 
 static bool moveOverviewScrollingTargetToWorkspaceEdge(const SP<Layout::ITarget>& target, int side) {
@@ -835,15 +834,16 @@ CStackOverview::~CStackOverview() {
     const auto MONITOR = pMonitor.lock();
     const auto WORKSPACE = MONITOR ? MONITOR->m_activeWorkspace : PHLWORKSPACE{};
     emitFullscreenVisibilityState(getOverviewFullscreenVisibilityWindow(WORKSPACE, Desktop::focusState()->window()), false);
-restoreInputConfigOverrides();
+    restoreInputConfigOverrides();
     restoreForcedSurfaceVisibility();
     restoreForcedWindowVisibility();
-    restoreForcedLayerVisibility();
     images.clear(); 
-    if (stackOverviews().empty()) {
-Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
+    if (stackOverviews().empty() && Pointer::Cursor::overrideController) {
+        Pointer::Cursor::overrideController->unsetOverride(Pointer::Cursor::CURSOR_OVERRIDE_SPECIAL_ACTION);
     }
 }
+
+
 
 CStackOverview::CStackOverview(PHLWORKSPACE startedOn_, bool swipe_, PHLMONITOR monitor_) : startedOn(startedOn_), swipe(swipe_) {
     const auto          PMONITOR = monitor_ ? monitor_ : (startedOn_ && startedOn_->m_monitor ? startedOn_->m_monitor.lock() : Desktop::focusState()->monitor());
@@ -1200,7 +1200,7 @@ applyInputConfigOverrides();
         const auto overviewWindow = getOverviewWindowToShow(window);
         const auto fullscreenWindow = overviewWindow && overviewWindow->m_workspace ? getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(overviewWindow->m_workspace)) : PHLWINDOW{};
 
-        if (shouldShowOverviewWindow(fullscreenWindow) && fullscreenWindow->m_workspace == overviewWindow->m_workspace && overviewWindow->m_isFloating)
+        if (shouldShowOverviewWindow(fullscreenWindow) && fullscreenWindow->m_workspace == overviewWindow->m_workspace && overviewWindow->isFloating())
             emitFullscreenVisibilityState(fullscreenWindow, true);
         else
             emitFullscreenVisibilityState(overviewWindow, true);
@@ -1248,11 +1248,11 @@ applyInputConfigOverrides();
             return;
 
         const auto KEYSYM = getOverviewKeysym(event);
-        const auto MODS   = g_pInputManager->getModsFromAllKBs() & ~(HL_MODIFIER_CAPS | HL_MODIFIER_MOD2);
+        const auto MODS   = g_pInputManager->getModsFromAllKBs() & ~(Input::HL_MODIFIER_CAPS | Input::HL_MODIFIER_MOD2);
 
         if ((KEYSYM == XKB_KEY_Return || KEYSYM == XKB_KEY_KP_Enter || KEYSYM == XKB_KEY_Left || KEYSYM == XKB_KEY_KP_Left || KEYSYM == XKB_KEY_Right ||
              KEYSYM == XKB_KEY_KP_Right || KEYSYM == XKB_KEY_Up || KEYSYM == XKB_KEY_KP_Up || KEYSYM == XKB_KEY_Down || KEYSYM == XKB_KEY_KP_Down) &&
-            MODS != 0)
+            bool(MODS))
             return;
 
         switch (KEYSYM) {
@@ -1292,7 +1292,7 @@ applyInputConfigOverrides();
     windowMoveHook      = Event::bus()->m_events.window.moveToWorkspace.listen(onWindowMove);
     windowActiveHook    = Event::bus()->m_events.window.active.listen(onWindowActive);
     windowFullscreenHook = Event::bus()->m_events.window.fullscreen.listen(onWindowFullscreen);
-    workspaceCreatedHook = Event::bus()->m_events.workspace.created.listen(onWorkspaceLifecycle);
+    workspaceCreatedHook = Event::bus()->m_events.workspace.createdLate.listen(onWorkspaceLifecycle);
     workspaceRemovedHook = Event::bus()->m_events.workspace.removed.listen(onWorkspaceLifecycle);
     activateSubmapIfConfigured();
     if (!usesSubmapKeybinds)
@@ -1307,17 +1307,17 @@ applyInputConfigOverrides();
     syncSelectionToViewport();
 }
 
-void CStackOverview::renderGlobalWallpaper(PHLMONITOR monitor, const Time::steady_tp& now) {
+void CStackOverview::renderGlobalWallpaper(Render::CRenderContext& ctx, PHLMONITOR monitor, const Time::steady_tp& now) {
     if (!monitor)
         return;
 
-    g_pHyprRenderer->renderBackground(monitor);
+    g_pHyprRenderer->renderBackground(ctx, monitor);
 
     for (auto const& ls : monitor->m_layerSurfaceLayers[ZWLR_LAYER_SHELL_V1_LAYER_BACKGROUND]) {
         if (!Desktop::View::validMapped(ls.lock()))
             continue;
 
-        g_pHyprRenderer->renderLayer(ls.lock(), monitor, now);
+        g_pHyprRenderer->renderLayer(ctx, ls.lock(), monitor, now);
     }
 }
 
@@ -1361,7 +1361,7 @@ float CStackOverview::workspaceOverviewOffset(size_t workspaceIdx, size_t active
     if (!workspaceInsertTransition.active || workspaceIdx >= images.size() || !images[workspaceIdx] || !images[workspaceIdx]->pWorkspace)
         return DEFAULTOFFSET;
 
-    const auto WORKSPACEID = images[workspaceIdx]->pWorkspace->m_id;
+    const auto WORKSPACEID = images[workspaceIdx]->pWorkspace->id();
     const auto NEWIT       = workspaceInsertTransition.newRelativeOffsets.find(WORKSPACEID);
     if (NEWIT == workspaceInsertTransition.newRelativeOffsets.end())
         return DEFAULTOFFSET;
@@ -1408,7 +1408,7 @@ void CStackOverview::rebuildWorkspaceImages() {
 
     for (const auto& w : State::workspaceState()->workspaces()) {
         const auto WORKSPACE = w.lock();
-        if (!valid(WORKSPACE) || WORKSPACE->m_monitor != pMonitor || WORKSPACE->m_isSpecialWorkspace)
+        if (!valid(WORKSPACE) || WORKSPACE->m_monitor != pMonitor || (WORKSPACE->type() == Workspace::eWorkspaceType::SPECIAL))
             continue;
 
         if (WORKSPACE == REMOVEDWORKSPACE)
@@ -1417,7 +1417,7 @@ void CStackOverview::rebuildWorkspaceImages() {
         images.emplace_back(makeShared<SWorkspaceImage>(WORKSPACE));
     }
 
-    std::sort(images.begin(), images.end(), [](const auto& a, const auto& b) { return a->pWorkspace->m_id < b->pWorkspace->m_id; });
+    std::sort(images.begin(), images.end(), [](const auto& a, const auto& b) { return a->pWorkspace->id() < b->pWorkspace->id(); });
 
     if (images.empty()) {
         viewportCurrentWorkspace = 0;
@@ -1449,7 +1449,7 @@ void CStackOverview::seedRememberedSelections() {
         if (!img->pWorkspace)
             continue;
 
-        const auto WORKSPACEID = img->pWorkspace->m_id;
+        const auto WORKSPACEID = img->pWorkspace->id();
 
         if (const auto it = rememberedSelection.find(WORKSPACEID); it != rememberedSelection.end()) {
             const auto rememberedWindow = getOverviewWindowToShow(it->second.lock());
@@ -1471,7 +1471,7 @@ void CStackOverview::rememberSelection(PHLWINDOW window) {
     if (!window || !window->m_workspace)
         return;
 
-    rememberedSelection[window->m_workspace->m_id] = window;
+    rememberedSelection[window->m_workspace->id()] = window;
 }
 
 void CStackOverview::updateWorkspaceOverflow() {
@@ -1495,7 +1495,7 @@ void CStackOverview::updateWorkspaceOverflow() {
 
         for (const auto& windowRef : img->windows) {
             const auto window = getOverviewWindowToShow(windowRef.lock());
-            if (!shouldShowOverviewWindow(window) || window->m_isFloating)
+            if (!shouldShowOverviewWindow(window) || window->isFloating())
                 continue;
 
             const auto POS  = window->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) - MONITOR->m_position;
@@ -1560,32 +1560,10 @@ PHLWINDOW CStackOverview::windowAtOverviewPoint(const Vector2D& point, size_t* h
             return window;
         };
 
-        const auto fullscreenWindow = wimg->pWorkspace ? getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(wimg->pWorkspace)) : PHLWINDOW{};
-
-        if (shouldShowOverviewWindow(fullscreenWindow)) {
-            for (auto it = wimg->windows.rbegin(); it != wimg->windows.rend(); ++it) {
-                const auto window = getOverviewWindowToShow(it->lock());
-                if (!shouldShowOverviewWindow(window) || !window->m_isFloating)
-                    continue;
-
-                const auto texbox = getOverviewWindowBox(window, MONITOR, SCALE, VIEWOFFSET, offset);
-
-                if (texbox.containsPoint(point))
-                    return selectWindow(window);
-            }
-
-            const auto texbox = getOverviewWindowBox(fullscreenWindow, MONITOR, SCALE, VIEWOFFSET, offset);
-
-            if (texbox.containsPoint(point))
-                return selectWindow(fullscreenWindow);
-
-            continue;
-        }
-
         for (const bool floating : {true, false}) {
             for (auto it = wimg->windows.rbegin(); it != wimg->windows.rend(); ++it) {
                 const auto window = getOverviewWindowToShow(it->lock());
-                if (!shouldShowOverviewWindow(window) || window->m_isFloating != floating)
+                if (!shouldShowOverviewWindow(window) || window->isFloating() != floating)
                     continue;
 
                 const auto texbox = getOverviewWindowBox(window, MONITOR, SCALE, VIEWOFFSET, offset);
@@ -1624,7 +1602,7 @@ PHLWINDOW CStackOverview::windowClosestToWorkspaceCenter(size_t workspaceIdx) co
         const auto WINDOW = getOverviewWindowToShow(windowRef.lock());
         if (!shouldShowOverviewWindow(WINDOW))
             continue;
-        if (HASFULLSCREENPATH && WINDOW != FULLSCREENWINDOW && !WINDOW->m_isFloating)
+        if (HASFULLSCREENPATH && WINDOW != FULLSCREENWINDOW && !WINDOW->isFloating())
             continue;
 
         const auto WINDOWBOX = getOverviewWindowBox(WINDOW, MONITOR, SCALE, viewOffset->value(), WORKSPACEOFFSET);
@@ -1654,7 +1632,7 @@ PHLWINDOW CStackOverview::windowAtOverviewCursorOnWorkspace(size_t workspaceIdx,
     for (const bool floating : {true, false}) {
         for (auto it = images[workspaceIdx]->windows.rbegin(); it != images[workspaceIdx]->windows.rend(); ++it) {
             const auto WINDOW = getOverviewWindowToShow(it->lock());
-            if (!shouldShowOverviewWindow(WINDOW) || WINDOW == ignoredWindow || WINDOW->m_isFloating != floating)
+            if (!shouldShowOverviewWindow(WINDOW) || WINDOW == ignoredWindow || WINDOW->isFloating() != floating)
                 continue;
 
             const auto box    = getOverviewWindowBox(WINDOW, MONITOR, scale->value(), viewOffset->value(), WORKSPACE_OFFSET);
@@ -1761,7 +1739,7 @@ CDropIndicator::SDropAnchor CStackOverview::dropAnchorAtOverviewCursorOnWorkspac
     float bestDistanceSq = std::numeric_limits<float>::max();
     for (auto it = IMAGE->windows.rbegin(); it != IMAGE->windows.rend(); ++it) {
         const auto WINDOW = getOverviewWindowToShow(it->lock());
-        if (!shouldShowOverviewWindow(WINDOW) || WINDOW == ignoredWindow || WINDOW->m_isFloating)
+        if (!shouldShowOverviewWindow(WINDOW) || WINDOW == ignoredWindow || WINDOW->isFloating())
             continue;
 
         const auto [BOX, LOGICALBOX] = boxesForWindow(WINDOW);
@@ -1841,7 +1819,7 @@ PHLWORKSPACE CStackOverview::workspaceAtOverviewDropPoint(const Vector2D& point,
         for (const bool floating : {true, false}) {
             for (auto it = wimg->windows.rbegin(); it != wimg->windows.rend(); ++it) {
                 const auto WINDOW = getOverviewWindowToShow(it->lock());
-                if (!shouldShowOverviewWindow(WINDOW) || WINDOW == draggedWindow || WINDOW->m_isFloating != floating)
+                if (!shouldShowOverviewWindow(WINDOW) || WINDOW == draggedWindow || WINDOW->isFloating() != floating)
                     continue;
 
                 const auto WINDOWBOX = getOverviewDragWindowBox(WINDOW, MONITOR, scale->value(), viewOffset->value(), WORKSPACEOFFSET);
@@ -1880,10 +1858,10 @@ PHLWORKSPACE CStackOverview::workspaceAtOverviewCursor(size_t* hoveredWorkspaceI
 }
 
 static void syncWorkspaceGeometry(const PHLWORKSPACE& workspace) {
-    if (!workspace || !workspace->m_space)
+    if (!workspace || !workspace->space())
         return;
 
-    for (const auto& targetRef : workspace->m_space->targets()) {
+    for (const auto& targetRef : workspace->space()->targets()) {
         const auto TARGET = targetRef.lock();
         if (TARGET)
             TARGET->warpPositionSize();
@@ -1925,7 +1903,7 @@ void CStackOverview::selectHoveredWorkspace() {
 
     if (pMonitor && pMonitor->m_activeWorkspace != WORKSPACE) {
         if (focusSyncedFromWorkspaceID == WORKSPACE_INVALID)
-            focusSyncedFromWorkspaceID = pMonitor->m_activeWorkspace ? pMonitor->m_activeWorkspace->m_id : WORKSPACE_INVALID;
+            focusSyncedFromWorkspaceID = pMonitor->m_activeWorkspace ? pMonitor->m_activeWorkspace->id() : WORKSPACE_INVALID;
         pMonitor->changeWorkspace(WORKSPACE, false, true, true);
     }
 
@@ -1933,8 +1911,7 @@ void CStackOverview::selectHoveredWorkspace() {
 }
 
 bool CStackOverview::windowDispatcherAction(const std::string& action) {
-    const auto CURRENTKEYBIND = g_pKeybindManager ? g_pKeybindManager->m_currentKeybind : SP<SKeybind>{};
-    const bool FROMMOUSEBIND  = CURRENTKEYBIND && CURRENTKEYBIND->key.starts_with("mouse:");
+    const bool FROMMOUSEBIND  = Config::Actions::state() && Config::Actions::state()->m_lastMouseCode != 0;
 
     PHLWINDOW WINDOW;
     size_t    workspaceIdx = viewportCurrentWorkspace;
@@ -2056,7 +2033,7 @@ void CStackOverview::refreshDragOriginalOverviewBoxes() {
 CBox CStackOverview::resizedWindowBox() const {
     const auto WINDOW  = getOverviewWindowToShow(resizeActiveWindow.lock());
     const auto MONITOR = pMonitor.lock();
-    if (!WINDOW || !MONITOR || resizeWorkspaceIdx >= images.size() || !WINDOW->m_isFloating)
+    if (!WINDOW || !MONITOR || resizeWorkspaceIdx >= images.size() || !WINDOW->isFloating())
         return {};
 
     const float SCALEFACTOR = std::max(scale->value(), 0.01F) * std::max(MONITOR->m_scale, 0.01F);
@@ -2079,7 +2056,7 @@ CBox CStackOverview::resizedWindowBox() const {
 
     const auto WORKSPACEOFFSET = workspaceOverviewOffset(resizeWorkspaceIdx, activeWorkspaceIndex(), getWorkspaceRenderedPitch(MONITOR, scale->value()));
     const auto WORKSPACEBOX = getOverviewWorkspaceBox(MONITOR, scale->value(), viewOffset->value(), WORKSPACEOFFSET);
-    const auto BORDERMARGIN = WINDOW->getRealBorderSize() * MONITOR->m_scale * scale->value();
+    const auto BORDERMARGIN = WINDOW->presentation().borderSize() * MONITOR->m_scale * scale->value();
 
     return clampResizedOverviewBoxToWorkspace(box, WORKSPACEBOX, resizeCorner, BORDERMARGIN);
 }
@@ -2107,7 +2084,7 @@ void CStackOverview::beginWindowDrag(PHLWINDOW window) {
     dragOriginalTapeTranslation  = Vector2D{};
     dragOriginalWorkspace         = WINDOW->m_workspace;
     dragOriginalBox               = TARGET->position();
-    dragOriginalVisualBox         = WINDOW->m_group ? TARGET->position() : WINDOW->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    dragOriginalVisualBox         = WINDOW->grouping().group() ? TARGET->position() : WINDOW->geometricBox(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
     dragOriginalOverviewBox       = CBox{};
     dragOriginalOverviewHitbox    = CBox{};
     dragActiveWindow              = WINDOW;
@@ -2179,7 +2156,7 @@ void CStackOverview::updateWindowResize() {
 
     TARGET->damageEntire();
 
-    if (WINDOW->m_isFloating) {
+    if (WINDOW->isFloating()) {
         const auto RESIZEDBOX  = resizedWindowBox();
         const auto SCALEFACTOR = std::max(scale->value(), 0.01F) * std::max(MONITOR->m_scale, 0.01F);
         const auto GLOBALBOX   = CBox{overviewPointToGlobal(resizeWorkspaceIdx, RESIZEDBOX.pos()), RESIZEDBOX.size() * (1.F / SCALEFACTOR)};
@@ -2249,7 +2226,7 @@ void CStackOverview::endWindowDrag() {
     }
 
     const auto SOURCEFULLSCREENWINDOW = ORIGINALWORKSPACE ? getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(ORIGINALWORKSPACE)) : PHLWINDOW{};
-    const bool RESTORESOURCEFULLSCREENFOCUS = WINDOW && WINDOW->m_isFloating && MOVEWORKSPACE && shouldShowOverviewWindow(SOURCEFULLSCREENWINDOW) &&
+    const bool RESTORESOURCEFULLSCREENFOCUS = WINDOW && WINDOW->isFloating() && MOVEWORKSPACE && shouldShowOverviewWindow(SOURCEFULLSCREENWINDOW) &&
         SOURCEFULLSCREENWINDOW != WINDOW && SOURCEFULLSCREENWINDOW->m_workspace == ORIGINALWORKSPACE && Fullscreen::controller()->isFullscreen(SOURCEFULLSCREENWINDOW);
 
     const bool DROPSIDEHORIZONTAL = true;
@@ -2348,7 +2325,7 @@ void CStackOverview::endWindowDrag() {
             auto       GLOBALBOX  = dropWorkspaceFullyVisible ? CBox{dropOverview->overviewPointToGlobal(dropWorkspaceIdx, DRAGBOX.pos()), GLOBALSIZE} :
                                                                 centerBoxInWorkspace(CBox{Vector2D{}, GLOBALSIZE}, DROPWORKSPACE, DROPMONITOR);
             if (dropWorkspaceFullyVisible)
-                GLOBALBOX = clampBoxToWorkspace(GLOBALBOX, DROPWORKSPACE, DROPMONITOR, WINDOW->getRealBorderSize());
+                GLOBALBOX = clampBoxToWorkspace(GLOBALBOX, DROPWORKSPACE, DROPMONITOR, WINDOW->presentation().borderSize());
 
             TARGET->setPositionGlobal(GLOBALBOX);
             TARGET->warpPositionSize();
@@ -2365,7 +2342,7 @@ void CStackOverview::endWindowDrag() {
         auto       GLOBALBOX  = CBox{GLOBALPOS, GLOBALSIZE};
         const auto WORKSPACE  = workspaceIdx < images.size() && images[workspaceIdx] ? images[workspaceIdx]->pWorkspace : WINDOW->m_workspace;
 
-        GLOBALBOX = clampBoxToWorkspace(GLOBALBOX, WORKSPACE, MONITOR, WINDOW->getRealBorderSize());
+        GLOBALBOX = clampBoxToWorkspace(GLOBALBOX, WORKSPACE, MONITOR, WINDOW->presentation().borderSize());
 
         TARGET->damageEntire();
         TARGET->setPositionGlobal(GLOBALBOX);
@@ -2404,7 +2381,7 @@ void CStackOverview::endWindowResize() {
     const auto TARGET  = WINDOW ? WINDOW->layoutTarget() : nullptr;
     const auto MONITOR = pMonitor.lock();
 
-    if (WINDOW && TARGET && WINDOW->m_isFloating && resizeWorkspaceIdx < images.size()) {
+    if (WINDOW && TARGET && WINDOW->isFloating() && resizeWorkspaceIdx < images.size()) {
         const auto RESIZEDBOX  = resizedWindowBox();
         const auto SCALEFACTOR = std::max(scale->value(), 0.01F) * std::max(MONITOR ? MONITOR->m_scale : 1.F, 0.01F);
         auto       GLOBALBOX   = CBox{overviewPointToGlobal(resizeWorkspaceIdx, RESIZEDBOX.pos()), RESIZEDBOX.size() * (1.F / SCALEFACTOR)};
@@ -2446,7 +2423,7 @@ void CStackOverview::moveViewportWorkspace(bool up) {
 
     closeOnWindow.reset();
 
-    if (const auto it = rememberedSelection.find(TARGETWORKSPACEIMAGE->pWorkspace->m_id); it != rememberedSelection.end()) {
+    if (const auto it = rememberedSelection.find(TARGETWORKSPACEIMAGE->pWorkspace->id()); it != rememberedSelection.end()) {
         const auto rememberedWindow = getOverviewWindowToShow(it->second.lock());
         if (rememberedWindow && rememberedWindow->m_workspace == TARGETWORKSPACEIMAGE->pWorkspace && shouldShowOverviewWindow(rememberedWindow))
             closeOnWindow = rememberedWindow;
@@ -2491,7 +2468,7 @@ void CStackOverview::syncSelectionToViewport() {
         }
     }
 
-    if (const auto it = rememberedSelection.find(WSPACE->pWorkspace->m_id); it != rememberedSelection.end()) {
+    if (const auto it = rememberedSelection.find(WSPACE->pWorkspace->id()); it != rememberedSelection.end()) {
         const auto rememberedWindow = getOverviewWindowToShow(it->second.lock());
         if (rememberedWindow && rememberedWindow->m_workspace == WSPACE->pWorkspace && shouldShowOverviewWindow(rememberedWindow)) {
             for (const auto& windowRef : WSPACE->windows) {
@@ -2540,7 +2517,7 @@ void CStackOverview::syncFocusedSelection() {
     Desktop::focusState()->fullWindowFocus(window, Desktop::FOCUS_REASON_KEYBIND);
 
     if (window->m_workspace != PREVIOUSWORKSPACE && focusSyncedFromWorkspaceID == WORKSPACE_INVALID)
-        focusSyncedFromWorkspaceID = PREVIOUSWORKSPACE ? PREVIOUSWORKSPACE->m_id : WORKSPACE_INVALID;
+        focusSyncedFromWorkspaceID = PREVIOUSWORKSPACE ? PREVIOUSWORKSPACE->id() : WORKSPACE_INVALID;
 }
 
 size_t CStackOverview::dragWorkspaceIndex(PHLWINDOW window) const {
@@ -2573,9 +2550,9 @@ bool CStackOverview::moveSelection(const std::string& direction) {
     if (!WORKSPACEIMAGE || !WORKSPACEIMAGE->pWorkspace)
         shouldMoveWorkspace = true;
 
-    if (!shouldMoveWorkspace && (!closeOnWindow || closeOnWindow->m_workspace != WORKSPACEIMAGE->pWorkspace || !shouldShowOverviewWindow(closeOnWindow.lock()) || closeOnWindow->m_isFloating)) {
+    if (!shouldMoveWorkspace && (!closeOnWindow || closeOnWindow->m_workspace != WORKSPACEIMAGE->pWorkspace || !shouldShowOverviewWindow(closeOnWindow.lock()) || closeOnWindow->isFloating())) {
         syncSelectionToViewport();
-        if (!closeOnWindow || closeOnWindow->m_workspace != WORKSPACEIMAGE->pWorkspace || !shouldShowOverviewWindow(closeOnWindow.lock()) || closeOnWindow->m_isFloating)
+        if (!closeOnWindow || closeOnWindow->m_workspace != WORKSPACEIMAGE->pWorkspace || !shouldShowOverviewWindow(closeOnWindow.lock()) || closeOnWindow->isFloating())
             shouldMoveWorkspace = true;
     }
 
@@ -2596,7 +2573,7 @@ bool CStackOverview::moveSelection(const std::string& direction) {
 
     for (const auto& windowRef : shouldMoveWorkspace ? std::vector<PHLWINDOWREF>{} : WORKSPACEIMAGE->windows) {
         const auto WINDOW = getOverviewWindowToShow(windowRef.lock());
-        if (!shouldShowOverviewWindow(WINDOW) || WINDOW == CURRENT || WINDOW->m_isFloating)
+        if (!shouldShowOverviewWindow(WINDOW) || WINDOW == CURRENT || WINDOW->isFloating())
             continue;
 
         if (WINDOW->m_workspace != WORKSPACEIMAGE->pWorkspace || WINDOW->m_monitor != pMonitor)
@@ -2702,11 +2679,11 @@ void CStackOverview::forceWindowSurfaceVisibility(PHLWINDOW window) {
 
     window->wlSurface()->resource()->breadthfirst([this](SP<CWLSurfaceResource> surface, const Vector2D&, void*) { forceSurfaceVisibility(surface); }, nullptr);
 
-    if (window->m_isX11 || !window->m_popupHead)
+    if (window->backend().isX11() || !window->m_popupHead)
         return;
 
     window->m_popupHead->breadthfirst([this](WP<Desktop::View::CPopup> popup, void*) {
-        if (!popup || !popup->aliveAndVisible() || !popup->wlSurface() || !popup->wlSurface()->resource())
+        if (!popup || !popup->mapped() || popup->inert() || !popup->wlSurface() || !popup->wlSurface()->resource())
             return;
 
         popup->wlSurface()->resource()->breadthfirst([this](SP<CWLSurfaceResource> surface, const Vector2D&, void*) { forceSurfaceVisibility(surface); }, nullptr);
@@ -2722,7 +2699,7 @@ void CStackOverview::forceWindowVisible(PHLWINDOW window, float opacity) {
     for (auto& entry : forcedWindowVisibility) {
         if (entry.window == window) {
             window->m_hidden = false;
-            window->alpha(FULLSCREENALPHA)->setValueAndWarp(opacity);
+            window->presentation().alpha(FULLSCREENALPHA)->setValueAndWarp(opacity);
             return;
         }
     }
@@ -2732,38 +2709,14 @@ void CStackOverview::forceWindowVisible(PHLWINDOW window, float opacity) {
     entry.hidden                 = window->m_hidden;
 
     window->m_hidden = false;
-    window->alpha(FULLSCREENALPHA)->setValueAndWarp(opacity);
+    window->presentation().alpha(FULLSCREENALPHA)->setValueAndWarp(opacity);
 }
 
-void CStackOverview::forceLayersAboveFullscreen() {
-    if (!pMonitor)
-        return;
 
-    for (const auto LAYER : {ZWLR_LAYER_SHELL_V1_LAYER_TOP, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY}) {
-        for (const auto& ls : pMonitor->m_layerSurfaceLayers[LAYER]) {
-            if (!ls)
-                continue;
 
-            bool known = false;
-            for (auto& entry : forcedLayerVisibility) {
-                if (entry.layer == ls) {
-                    known = true;
-                    break;
-                }
-            }
 
-			auto& lsAlpha = ls->alpha()[Desktop::View::LS_ALPHA_FADE];
-            if (!known)
-                forcedLayerVisibility.push_back({ls, ls->m_aboveFullscreen, lsAlpha->value()});
 
-            if (!ls->m_aboveFullscreen)
-                ls->m_aboveFullscreen = true;
 
-            if (lsAlpha->value() != 1.F || lsAlpha->goal() != 1.F || lsAlpha->isBeingAnimated())
-                lsAlpha->setValueAndWarp(1.F);
-        }
-    }
-}
 
 void CStackOverview::restoreForcedSurfaceVisibility() {
     for (auto& entry : forcedSurfaceVisibility) {
@@ -2791,11 +2744,11 @@ void CStackOverview::restoreForcedWindowVisibility() {
 
         constexpr auto FULLSCREENALPHA = Desktop::View::WINDOW_ALPHA_FULLSCREEN;
         WINDOW->updateFullscreenInputState();
-        *WINDOW->alpha(FULLSCREENALPHA) = WINDOW->isBlockedByFullscreen() ? 0.F : 1.F;
+        *WINDOW->presentation().alpha(FULLSCREENALPHA) = WINDOW->isBlockedByFullscreen() ? 0.F : 1.F;
 
-        if (WINDOW->m_group) {
-            if (std::ranges::find(groupsToRefresh, WINDOW->m_group) == groupsToRefresh.end())
-                groupsToRefresh.emplace_back(WINDOW->m_group);
+        if (WINDOW->grouping().group()) {
+            if (std::ranges::find(groupsToRefresh, WINDOW->grouping().group()) == groupsToRefresh.end())
+                groupsToRefresh.emplace_back(WINDOW->grouping().group());
             continue;
         }
 
@@ -2810,27 +2763,7 @@ void CStackOverview::restoreForcedWindowVisibility() {
     forcedWindowVisibility.clear();
 }
 
-void CStackOverview::restoreForcedLayerVisibility() {
-    for (auto& entry : forcedLayerVisibility) {
-        if (!entry.layer)
-            continue;
 
-        entry.layer->m_aboveFullscreen = entry.aboveFullscreen;
-
-		auto& entryLsAlpha = entry.layer->alpha()[Desktop::View::LS_ALPHA_FADE];
-        const auto MONITOR = entry.layer->m_monitor.lock();
-        if (!MONITOR) {
-            entryLsAlpha->setValueAndWarp(entry.alpha);
-            continue;
-        }
-
-        const bool fullscreen = Fullscreen::controller()->hasFullscreen(MONITOR);
-        const bool visible    = !fullscreen || entry.layer->m_layer >= ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY || entry.layer->m_aboveFullscreen;
-        entryLsAlpha->setValueAndWarp(visible ? 1.F : 0.F);
-    }
-
-    forcedLayerVisibility.clear();
-}
 
 void CStackOverview::applyInputConfigOverrides() {
     if (!sharedStateOwner || inputConfigOverridden)
@@ -2909,16 +2842,16 @@ void CStackOverview::emitFullscreenVisibilityState(PHLWINDOW window, bool hideFu
     window = getOverviewWindowToShow(window);
 
     if (!validMapped(window) || !window->m_workspace || window->m_monitor != pMonitor) {
-        if (g_pEventManager)
-            g_pEventManager->postEvent(SHyprIPCEvent{.event = "fullscreen", .data = "0"});
+        if (IPC::Socket2::sock())
+            IPC::Socket2::sock()->postEvent(IPC::Socket2::SEvent{.event = "fullscreen", .data = "0"});
         return;
     }
 
     if (!hideFullscreen || !Fullscreen::controller()->isFullscreen(window)) {
         Event::bus()->m_events.window.fullscreen.emit(window);
 
-        if (g_pEventManager)
-            g_pEventManager->postEvent(SHyprIPCEvent{.event = "fullscreen", .data = Fullscreen::controller()->isFullscreen(window) ? "1" : "0"});
+        if (IPC::Socket2::sock())
+            IPC::Socket2::sock()->postEvent(IPC::Socket2::SEvent{.event = "fullscreen", .data = Fullscreen::controller()->isFullscreen(window) ? "1" : "0"});
 
         return;
     }
@@ -2929,8 +2862,8 @@ void CStackOverview::emitFullscreenVisibilityState(PHLWINDOW window, bool hideFu
 
     Event::bus()->m_events.window.fullscreen.emit(window);
 
-    if (g_pEventManager)
-        g_pEventManager->postEvent(SHyprIPCEvent{.event = "fullscreen", .data = "0"});
+    if (IPC::Socket2::sock())
+        IPC::Socket2::sock()->postEvent(IPC::Socket2::SEvent{.event = "fullscreen", .data = "0"});
 
     Fullscreen::controller()->setFullscreenMode(window, SAVEDMODES.internal, SAVEDMODES.client);
 }
@@ -2956,18 +2889,18 @@ void CStackOverview::renderWorkspaceBackground(PHLMONITOR monitor, size_t worksp
         return;
 
     const auto workspace         = workspaceImage->pWorkspace;
-    const bool WASVISIBLE        = workspace->m_visible;
+    const bool WASVISIBLE        = workspace->visible();
     const bool WASFORCERENDERING = workspace->m_forceRendering;
-    workspace->m_visible         = true;
+    workspace->setVisible(true);
     workspace->m_forceRendering  = true;
 
     auto restoreWorkspaceState = Hyprutils::Utils::CScopeGuard([workspace, WASVISIBLE, WASFORCERENDERING] {
-        workspace->m_visible        = WASVISIBLE;
+        workspace->setVisible(WASVISIBLE);
         workspace->m_forceRendering = WASFORCERENDERING;
     });
 }
 
-void CStackOverview::renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now) {
+void CStackOverview::renderWorkspaceLive(Render::CRenderContext& ctx, PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now) {
     const auto& workspaceImage = images[workspaceIdx];
     if (!workspaceImage || !workspaceImage->pWorkspace)
         return;
@@ -2980,13 +2913,13 @@ void CStackOverview::renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx
         return;
 
     const auto workspace         = workspaceImage->pWorkspace;
-    const bool WASVISIBLE        = workspace->m_visible;
+    const bool WASVISIBLE        = workspace->visible();
     const bool WASFORCERENDERING = workspace->m_forceRendering;
-    workspace->m_visible         = true;
+    workspace->setVisible(true);
     workspace->m_forceRendering  = true;
 
     auto restoreWorkspaceState = Hyprutils::Utils::CScopeGuard([workspace, WASVISIBLE, WASFORCERENDERING] {
-        workspace->m_visible        = WASVISIBLE;
+        workspace->setVisible(WASVISIBLE);
         workspace->m_forceRendering = WASFORCERENDERING;
     });
 
@@ -3008,11 +2941,9 @@ void CStackOverview::renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx
             opacity = ANIMATIONPROGRESS;
         }
 
-        renderWindowLive(monitor, window, windowBox, renderScale, now, &WORKSPACEBOX, false, opacity);
+        renderWindowLive(ctx, monitor, window, windowBox, renderScale, now, &WORKSPACEBOX, false, opacity);
     };
 
-    const auto fullscreenWindow = getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(workspace));
-    const bool hasFullscreenPath = shouldShowOverviewWindow(fullscreenWindow) && fullscreenWindow->m_workspace == workspace;
     const auto renderDropIndicator = [&] {
         if (hasRunningWorkspaceAnimation())
             return;
@@ -3033,35 +2964,21 @@ void CStackOverview::renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx
         const auto ANCHOR      = dropAnchorAtOverviewCursorOnWorkspace(workspaceIdx, DRAGGED, dragContext);
         const auto WORKSPACEBOX = getOverviewWorkspaceBox(monitor, renderScale, viewOffset->value(), WORKSPACEOFFSET);
 
-        CDropIndicator::renderDropIndicator({
+        CDropIndicator::renderDropIndicator(ctx, {
             .monitor               = monitor,
             .workspace             = workspace,
             .workspaceUsableBox    = getOverviewWorkspaceUsableBox(workspace, monitor, renderScale, viewOffset->value(), WORKSPACEOFFSET),
             .anchor                = ANCHOR,
             .renderScale           = renderScale,
             .workspaceFullyVisible = overviewBoxFullyVisibleOnMonitor(WORKSPACEBOX, monitor),
-            .floating              = DRAGGED->m_isFloating,
+            .floating              = DRAGGED->isFloating(),
                     });
     };
-
-    if (hasFullscreenPath) {
-        renderOverviewWindow(fullscreenWindow);
-        OverviewRender::flushPass(monitor);
-        for (const auto& windowRef : workspaceImage->windows) {
-            const auto window = getOverviewWindowToShow(windowRef.lock());
-            if (!shouldShowOverviewWindow(window) || !window->m_isFloating || window == fullscreenWindow)
-                continue;
-
-            renderOverviewWindow(window);
-        }
-        renderDropIndicator();
-        return;
-    }
 
     const auto renderWindowsByState = [&](bool floating) {
         for (const auto& windowRef : workspaceImage->windows) {
             const auto window = getOverviewWindowToShow(windowRef.lock());
-            if (!window || window->m_isFloating != floating)
+            if (!window || window->isFloating() != floating)
                 continue;
 
             renderOverviewWindow(window);
@@ -3073,7 +2990,7 @@ void CStackOverview::renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx
     renderDropIndicator();
 }
 
-void CStackOverview::renderDraggedWindow(PHLMONITOR monitor, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now) {
+void CStackOverview::renderDraggedWindow(Render::CRenderContext& ctx, PHLMONITOR monitor, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now) {
     auto*      dragOwner = g_pointerGrabOverview && g_pointerGrabOverview->dragActiveWindow ? g_pointerGrabOverview : this;
     const auto WINDOW    = getOverviewWindowToShow(dragOwner->dragActiveWindow.lock());
     if (!shouldShowOverviewWindow(WINDOW) || !WINDOW->m_workspace)
@@ -3089,10 +3006,10 @@ void CStackOverview::renderDraggedWindow(PHLMONITOR monitor, size_t activeIdx, f
         GLOBALBOX.size() * monitor->m_scale,
     };
 
-    renderWindowLive(monitor, WINDOW, windowBox, dragOwner->scale->value(), now, nullptr, true, 1.0f);
+    renderWindowLive(ctx, monitor, WINDOW, windowBox, dragOwner->scale->value(), now, nullptr, true, 1.0f);
 }
 
-void CStackOverview::renderPinnedFloatingWindows(PHLMONITOR monitor, float overviewScale, const Time::steady_tp& now) {
+void CStackOverview::renderPinnedFloatingWindows(Render::CRenderContext& ctx, PHLMONITOR monitor, float overviewScale, const Time::steady_tp& now) {
     if (!monitor)
         return;
 
@@ -3115,11 +3032,11 @@ void CStackOverview::renderPinnedFloatingWindows(PHLMONITOR monitor, float overv
         if (!overviewBoxIntersectsMonitor(windowBox, monitor))
             continue;
 
-        renderWindowLive(monitor, window, windowBox, renderScale, now, nullptr, false, ANIMATIONPROGRESS);
+        renderWindowLive(ctx, monitor, window, windowBox, renderScale, now, nullptr, false, ANIMATIONPROGRESS);
     }
 }
 
-void CStackOverview::renderWindowLive(PHLMONITOR monitor, PHLWINDOW window, const CBox& windowBox, float renderScale, const Time::steady_tp& now, const CBox* workspaceBox,
+void CStackOverview::renderWindowLive(Render::CRenderContext& ctx, PHLMONITOR monitor, PHLWINDOW window, const CBox& windowBox, float renderScale, const Time::steady_tp& now, const CBox* workspaceBox,
                                        bool dragged, float opacity) {
     if (!window)
         return;
@@ -3127,7 +3044,7 @@ void CStackOverview::renderWindowLive(PHLMONITOR monitor, PHLWINDOW window, cons
     forceWindowVisible(window, opacity);
     forceWindowSurfaceVisibility(window);
 
-    OverviewWindow::renderOverviewWindow({
+    OverviewWindow::renderOverviewWindow(ctx, {
         .monitor              = monitor,
         .window               = window,
         .windowBox            = windowBox,
@@ -3157,7 +3074,7 @@ void CStackOverview::redrawAll(bool forcelowres) {
 
     for (const auto& img : images) {
         if (img && img->pWorkspace)
-            imagesByWorkspace.emplace(img->pWorkspace->m_id, img);
+            imagesByWorkspace.emplace(img->pWorkspace->id(), img);
     }
 
     std::vector<PHLWINDOW> addedWindows;
@@ -3174,7 +3091,7 @@ void CStackOverview::redrawAll(bool forcelowres) {
         if (std::ranges::find(addedWindows, overviewWindow) != addedWindows.end())
             return;
 
-        const auto imageIt = imagesByWorkspace.find(overviewWindow->m_workspace->m_id);
+        const auto imageIt = imagesByWorkspace.find(overviewWindow->m_workspace->id());
         if (imageIt == imagesByWorkspace.end())
             return;
 
@@ -3385,20 +3302,6 @@ bool CStackOverview::shouldSuppressRenderDamage() const {
             continue;
 
         const auto workspace = workspaceImage->pWorkspace;
-        const auto fullscreenWindow = getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(workspace));
-        if (shouldShowOverviewWindow(fullscreenWindow) && fullscreenWindow->m_workspace == workspace) {
-            if (isVisibleAnimatedWindow(fullscreenWindow, WORKSPACEOFFSET))
-                return false;
-
-            for (const auto& windowRef : workspaceImage->windows) {
-                const auto window = getOverviewWindowToShow(windowRef.lock());
-                if (window && window->m_isFloating && isVisibleAnimatedWindow(window, WORKSPACEOFFSET))
-                    return false;
-            }
-
-            continue;
-        }
-
         for (const auto& windowRef : workspaceImage->windows) {
             const auto window = getOverviewWindowToShow(windowRef.lock());
             if (isVisibleAnimatedWindow(window, WORKSPACEOFFSET))
@@ -3480,17 +3383,6 @@ void CStackOverview::sendOverviewFrameCallbacks(const Time::steady_tp& now) {
 
         const auto workspace = workspaceImage->pWorkspace;
         const bool REALTIME  = isSelectedWorkspace(workspace);
-        const auto fullscreenWindow = getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(workspace));
-        if (shouldShowOverviewWindow(fullscreenWindow) && fullscreenWindow->m_workspace == workspace) {
-            frameWindow(fullscreenWindow, WORKSPACEOFFSET, REALTIME);
-            for (const auto& windowRef : workspaceImage->windows) {
-                const auto window = getOverviewWindowToShow(windowRef.lock());
-                if (window && window->m_isFloating)
-                    frameWindow(window, WORKSPACEOFFSET, REALTIME);
-            }
-            continue;
-        }
-
         for (const auto& windowRef : workspaceImage->windows) {
             frameWindow(getOverviewWindowToShow(windowRef.lock()), WORKSPACEOFFSET, REALTIME);
         }
@@ -3566,10 +3458,6 @@ bool CStackOverview::shouldAllowSurfaceFrame(SP<CWLSurfaceResource> surface, con
         const auto& workspaceImage = images[workspaceIdx];
         if (!workspaceImage || workspaceImage->pWorkspace != window->m_workspace)
             continue;
-
-        const auto fullscreenWindow = getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(workspaceImage->pWorkspace));
-        if (shouldShowOverviewWindow(fullscreenWindow) && fullscreenWindow->m_workspace == workspaceImage->pWorkspace && fullscreenWindow != window && !window->m_isFloating)
-            return false;
 
         const auto WORKSPACEOFFSET = workspaceOverviewOffset(workspaceIdx, ACTIVEIDX, PITCH);
         const auto WINDOWBOX        = getOverviewWindowBox(window, MONITOR, SCALE, viewOffset->value(), WORKSPACEOFFSET);
@@ -3661,10 +3549,6 @@ bool CStackOverview::shouldHandleSurfaceDamage(SP<CWLSurfaceResource> surface) {
         if (!workspaceImage || workspaceImage->pWorkspace != window->m_workspace)
             continue;
 
-        const auto fullscreenWindow = getOverviewWindowToShow(Fullscreen::controller()->getFullscreenWindow(workspaceImage->pWorkspace));
-        if (shouldShowOverviewWindow(fullscreenWindow) && fullscreenWindow->m_workspace == workspaceImage->pWorkspace && fullscreenWindow != window && !window->m_isFloating)
-            return false;
-
         const auto WORKSPACEOFFSET = workspaceOverviewOffset(workspaceIdx, ACTIVEIDX, PITCH);
         const auto WINDOWBOX        = getOverviewWindowBox(window, MONITOR, SCALE, viewOffset->value(), WORKSPACEOFFSET);
         if (!overviewBoxIntersectsMonitor(WINDOWBOX, MONITOR))
@@ -3725,7 +3609,7 @@ void CStackOverview::close() {
             if (!images[workspaceIdx] || !images[workspaceIdx]->pWorkspace)
                 continue;
 
-            if (images[workspaceIdx]->pWorkspace->m_id == focusSyncedFromWorkspaceID)
+            if (images[workspaceIdx]->pWorkspace->id() == focusSyncedFromWorkspaceID)
                 sourceIdx = workspaceIdx;
             if (images[workspaceIdx]->pWorkspace == FINALWORKSPACE)
                 targetIdx = workspaceIdx;
@@ -3773,7 +3657,7 @@ void CStackOverview::close() {
             const auto FINALPITCH = getWorkspaceLogicalPitch(pMonitor.lock(), 1.F);
 
             for (size_t workspaceIdx = 0; workspaceIdx < images.size(); ++workspaceIdx) {
-                if (!images[workspaceIdx] || !images[workspaceIdx]->pWorkspace || images[workspaceIdx]->pWorkspace->m_id != focusSyncedFromWorkspaceID)
+                if (!images[workspaceIdx] || !images[workspaceIdx]->pWorkspace || images[workspaceIdx]->pWorkspace->id() != focusSyncedFromWorkspaceID)
                     continue;
 
                 viewOffset->setValueAndWarp(Vector2D{0.F, workspaceOverviewLogicalOffset(workspaceIdx, ACTIVEIDX, FINALPITCH)});
@@ -3819,7 +3703,6 @@ void CStackOverview::onPreRender() {
     if (pMonitor)
         pMonitor->m_solitaryClient.reset();
 
-    forceLayersAboveFullscreen();
     updateWorkspaceOverflow();
 
     if (closing)
@@ -3860,15 +3743,17 @@ void CStackOverview::onWorkspaceChange() {
         if (!image || !image->pWorkspace)
             continue;
 
-        previousWorkspaceIDs.push_back(image->pWorkspace->m_id);
-        previousWorkspaceOffsets.emplace(image->pWorkspace->m_id, workspaceOverviewLogicalOffset(i, previousActiveIdx, PREVIOUSLOGICALPITCH));
+        previousWorkspaceIDs.push_back(image->pWorkspace->id());
+        previousWorkspaceOffsets.emplace(image->pWorkspace->id(), workspaceOverviewLogicalOffset(i, previousActiveIdx, PREVIOUSLOGICALPITCH));
     }
 
     const auto NEWWORKSPACE      = pMonitor->m_activeWorkspace;
-    const bool INSERTEDWORKSPACE = std::find(previousWorkspaceIDs.begin(), previousWorkspaceIDs.end(), NEWWORKSPACE->m_id) == previousWorkspaceIDs.end();
+    const bool INSERTEDWORKSPACE = std::find(previousWorkspaceIDs.begin(), previousWorkspaceIDs.end(), NEWWORKSPACE->id()) == previousWorkspaceIDs.end();
     const auto REQUESTEDREMOVEDWORKSPACE = pendingRemovedWorkspace.lock();
+    auto regWs = dc<Workspace::CRegularWorkspace*>(previousStartedOn.get());
+    const bool persistent = regWs && regWs->isPersistent();
     const bool SHOULDREMOVEPREVIOUSWORKSPACE =
-        previousStartedOn && previousStartedOn != NEWWORKSPACE && !previousStartedOn->m_isSpecialWorkspace && !previousStartedOn->isPersistent() && previousStartedOn->getWindowCount() == 0;
+        previousStartedOn && previousStartedOn != NEWWORKSPACE && !(previousStartedOn->type() == Workspace::eWorkspaceType::SPECIAL) && !persistent && previousStartedOn->getWindowCount() == 0;
     const auto REMOVEDWORKSPACE = REQUESTEDREMOVEDWORKSPACE ? REQUESTEDREMOVEDWORKSPACE : SHOULDREMOVEPREVIOUSWORKSPACE ? previousStartedOn : PHLWORKSPACE{};
 
     pendingRemovedWorkspace = REMOVEDWORKSPACE;
@@ -3883,7 +3768,7 @@ void CStackOverview::onWorkspaceChange() {
 
     if (INSERTEDWORKSPACE || REMOVEDPREVIOUSWORKSPACE) {
         workspaceInsertTransition.active                 = true;
-        workspaceInsertTransition.transitionWorkspaceID  = INSERTEDWORKSPACE ? NEWWORKSPACE->m_id : REMOVEDWORKSPACE->m_id;
+        workspaceInsertTransition.transitionWorkspaceID  = INSERTEDWORKSPACE ? NEWWORKSPACE->id() : REMOVEDWORKSPACE->id();
         workspaceInsertTransition.transitionFadeIn       = INSERTEDWORKSPACE;
         workspaceInsertTransition.oldRelativeOffsets.clear();
         workspaceInsertTransition.newRelativeOffsets.clear();
@@ -3892,7 +3777,7 @@ void CStackOverview::onWorkspaceChange() {
         for (size_t i = 0; i < previousWorkspaceIDs.size(); ++i) {
             const auto OFFSET = previousWorkspaceOffsets.contains(previousWorkspaceIDs[i]) ? previousWorkspaceOffsets.at(previousWorkspaceIDs[i]) : 0.F;
             workspaceInsertTransition.oldRelativeOffsets.emplace(previousWorkspaceIDs[i], OFFSET);
-            if (REMOVEDPREVIOUSWORKSPACE && previousWorkspaceIDs[i] == REMOVEDWORKSPACE->m_id)
+            if (REMOVEDPREVIOUSWORKSPACE && previousWorkspaceIDs[i] == REMOVEDWORKSPACE->id())
                 workspaceInsertTransition.transitionOldRelativeOffset = OFFSET;
         }
 
@@ -3901,7 +3786,7 @@ void CStackOverview::onWorkspaceChange() {
             if (!images[i] || !images[i]->pWorkspace)
                 continue;
 
-            workspaceInsertTransition.newRelativeOffsets.emplace(images[i]->pWorkspace->m_id, workspaceOverviewLogicalOffset(i, viewportCurrentWorkspace, NEWLOGICALPITCH));
+            workspaceInsertTransition.newRelativeOffsets.emplace(images[i]->pWorkspace->id(), workspaceOverviewLogicalOffset(i, viewportCurrentWorkspace, NEWLOGICALPITCH));
         }
 
         workspaceInsertProgress->setValueAndWarp(0.F);
@@ -3925,7 +3810,7 @@ void CStackOverview::onWorkspaceChange() {
     damage();
 }
 
-void CStackOverview::render() {
+void CStackOverview::render(Render::CRenderContext& ctx) {
     const auto MONITOR = pMonitor.lock();
     if (!MONITOR)
         return;
@@ -3933,9 +3818,9 @@ void CStackOverview::render() {
     if (g_pointerGrabOverview && g_pointerGrabOverview != this && g_pointerGrabOverview->dragActiveWindow && isOverviewPointerOnMonitor(MONITOR))
         lastMousePosLocal = getOverviewMousePosLocal(MONITOR);
 
-    const bool PREVBLOCKSURFACEFEEDBACK       = g_pHyprRenderer->m_bBlockSurfaceFeedback;
-    g_pHyprRenderer->m_bBlockSurfaceFeedback  = true;
-    auto restoreSurfaceFeedback               = Hyprutils::Utils::CScopeGuard([PREVBLOCKSURFACEFEEDBACK] { g_pHyprRenderer->m_bBlockSurfaceFeedback = PREVBLOCKSURFACEFEEDBACK; });
+    const bool PREVBLOCKSURFACEFEEDBACK = ctx.m_blockSurfaceFeedback;
+    ctx.m_blockSurfaceFeedback          = true;
+    auto restoreSurfaceFeedback         = Hyprutils::Utils::CScopeGuard([&ctx, PREVBLOCKSURFACEFEEDBACK] { ctx.m_blockSurfaceFeedback = PREVBLOCKSURFACEFEEDBACK; });
 
     const auto NOW       = Time::steadyNow();
     const auto ACTIVEIDX = activeWorkspaceIndex();
@@ -3944,9 +3829,9 @@ void CStackOverview::render() {
 
     const auto VIEWOFFSET = viewOffset->value();
 
-    renderGlobalWallpaper(MONITOR, NOW);
+    renderGlobalWallpaper(ctx, MONITOR, NOW);
 
-    Event::bus()->m_events.render.stage.emit(RENDER_POST_WALLPAPER);
+    Event::bus()->m_events.render.stage.emit(Event::SRenderStageEvent{.stage = RENDER_POST_WALLPAPER, .monitor = MONITOR});
 
     std::vector<size_t> renderOrder;
     for (size_t i = 0; i < images.size(); ++i) renderOrder.push_back(i);
@@ -3969,21 +3854,21 @@ void CStackOverview::render() {
         }
     }
 
-    OverviewRender::flushPass(MONITOR);
+    OverviewRender::flushPass(ctx, MONITOR);
 
     for (size_t workspaceIdx : renderOrder) {
-        renderWorkspaceLive(MONITOR, workspaceIdx, ACTIVEIDX, PITCH, SCALE, NOW);
+        renderWorkspaceLive(ctx, MONITOR, workspaceIdx, ACTIVEIDX, PITCH, SCALE, NOW);
     }
 
-    renderDraggedWindow(MONITOR, ACTIVEIDX, PITCH, SCALE, NOW);
-    renderPinnedFloatingWindows(MONITOR, SCALE, NOW);
+    renderDraggedWindow(ctx, MONITOR, ACTIVEIDX, PITCH, SCALE, NOW);
+    renderPinnedFloatingWindows(ctx, MONITOR, SCALE, NOW);
 
     for (const auto LAYER : {ZWLR_LAYER_SHELL_V1_LAYER_TOP, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY}) {
         for (auto const& ls : MONITOR->m_layerSurfaceLayers[LAYER]) {
             if (!Desktop::View::validMapped(ls.lock()))
                 continue;
 
-            g_pHyprRenderer->renderLayer(ls.lock(), MONITOR, NOW);
+            g_pHyprRenderer->renderLayer(ctx, ls.lock(), MONITOR, NOW);
         }
     }
 
@@ -4025,19 +3910,13 @@ void CStackOverview::releaseInputListeners() {
 }
 
 void CStackOverview::activateSubmapIfConfigured() {
-    if (!sharedStateOwner || !usesSubmapKeybinds || !g_pKeybindManager)
+    if (!sharedStateOwner || !usesSubmapKeybinds || !Config::Actions::state())
         return;
 
-    previousSubmapName = g_pKeybindManager->getCurrentSubmap().name;
+    previousSubmapName = Config::Actions::state()->m_currentSubmap;
 
-    const auto DISPATCHER = g_pKeybindManager->m_dispatchers.find("submap");
-    if (DISPATCHER == g_pKeybindManager->m_dispatchers.end()) {
-        usesSubmapKeybinds = false;
-        return;
-    }
-
-    const auto RESULT = DISPATCHER->second(OVERVIEW_SUBMAP);
-    if (!RESULT.success) {
+    const auto RESULT = Config::Actions::setSubmap(OVERVIEW_SUBMAP);
+    if (!RESULT) {
         usesSubmapKeybinds = false;
         return;
     }
@@ -4046,48 +3925,37 @@ void CStackOverview::activateSubmapIfConfigured() {
 }
 
 void CStackOverview::restoreSubmapIfActive() {
-    if (!submapActive || !g_pKeybindManager)
+    if (!submapActive || !Config::Actions::state())
         return;
 
-    const auto CURRENT = g_pKeybindManager->getCurrentSubmap().name;
+    const auto CURRENT = Config::Actions::state()->m_currentSubmap;
     if (CURRENT == OVERVIEW_SUBMAP) {
-        const auto DISPATCHER = g_pKeybindManager->m_dispatchers.find("submap");
-        if (DISPATCHER != g_pKeybindManager->m_dispatchers.end())
-            DISPATCHER->second(previousSubmapName.empty() ? "reset" : previousSubmapName);
+        (void)Config::Actions::setSubmap(previousSubmapName.empty() ? "reset" : previousSubmapName);
     }
 
     submapActive = false;
 }
 
 bool CStackOverview::dispatchSubmapMouseClick(uint32_t button) {
-    if (!usesSubmapKeybinds || !isOverviewSubmapActive() || !g_pKeybindManager || !g_pInputManager)
+    if (!usesSubmapKeybinds || !isOverviewSubmapActive() || !Keybinds::mgr() || !g_pInputManager)
         return false;
 
     const auto KEYNAME = "mouse:" + std::to_string(button);
     const auto MODS    = g_pInputManager->getModsFromAllKBs();
 
-    const auto KEYBIND = std::ranges::find_if(g_pKeybindManager->m_keybinds, [&](const auto& keybind) {
-        return keybind && keybind->enabled && !keybind->shadowed && keybind->key == KEYNAME && keybind->submap.name == OVERVIEW_SUBMAP &&
-            (keybind->modmask == MODS || keybind->ignoreMods);
+    const auto& binds = Keybinds::mgr()->registry().binds();
+    const auto KEYBIND = std::ranges::find_if(binds, [&](const auto& keybind) {
+        if (!keybind || !keybind->enabled() || keybind->metadata().submap != OVERVIEW_SUBMAP)
+            return false;
+        if (keybind->metadata().displayKey != KEYNAME)
+            return false;
+        return keybind->modifierMask() == MODS || keybind->hasFlag(Keybinds::BIND_FLAG_IGNORE_MODS);
     });
 
-    if (KEYBIND == g_pKeybindManager->m_keybinds.end())
+    if (KEYBIND == binds.end())
         return false;
 
-    const auto DISPATCHERNAME = (*KEYBIND)->mouse ? "mouse" : (*KEYBIND)->handler;
-    const auto DISPATCHER     = g_pKeybindManager->m_dispatchers.find(DISPATCHERNAME);
-    if (DISPATCHER == g_pKeybindManager->m_dispatchers.end())
-        return false;
-
-    const auto PREVIOUSKEYBIND = g_pKeybindManager->m_currentKeybind;
-    g_pKeybindManager->m_currentKeybind = *KEYBIND;
-    auto restoreKeybind = Hyprutils::Utils::CScopeGuard([PREVIOUSKEYBIND] { g_pKeybindManager->m_currentKeybind = PREVIOUSKEYBIND; });
-
-    const int PREVIOUSPASSPRESSED = Config::Actions::state()->m_passPressed;
-    Config::Actions::state()->m_passPressed = 0;
-    auto restorePassPressed = Hyprutils::Utils::CScopeGuard([PREVIOUSPASSPRESSED] { Config::Actions::state()->m_passPressed = PREVIOUSPASSPRESSED; });
-
-    DISPATCHER->second((*KEYBIND)->mouse ? "0" + (*KEYBIND)->arg : (*KEYBIND)->arg);
+    (*KEYBIND)->invoke();
     return true;
 }
 

@@ -9,7 +9,7 @@
 #include <hyprland/src/config/values/types/IntValue.hpp>
 #include <hyprland/src/config/values/types/StringValue.hpp>
 #include <hyprland/src/config/values/types/GradientValue.hpp>
-#include <hyprland/src/managers/KeybindManager.hpp>
+#include <hyprland/src/config/shared/actions/ConfigActions.hpp>
 
 #include <regex>
 
@@ -139,7 +139,7 @@ int dispatcherFactoryLua(lua_State* L, std::string_view name) {
     if (!DISPATCHER->isArgValid(arg))
         return luaL_error(L, "%s: invalid argument '%s', %s", DISPATCHER->name.data(), arg, DISPATCHER->invalidArgError.data());
 
-    if (g_pKeybindManager && g_pKeybindManager->m_currentKeybind && g_pKeybindManager->m_currentKeybind->handler == "__lua") {
+    if (Config::Actions::state() && Config::Actions::state()->m_bindInvocationDepth > 0) {
         return runDispatcherNow(L, *DISPATCHER, arg);
     }
 
@@ -270,6 +270,9 @@ static void registerConfigValues() {
     using namespace ::Config::Values;
 
     HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
+                                  makeShared<CStringValue>("plugin:stackoverview:layout", "overview layout style", "stack"));
+
+    HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
                                   makeShared<CFloatValue>("plugin:stackoverview:scale", "overview scale", 0.5F, SFloatValueOptions{.min = 0.1F, .max = 0.9F}));
 
     HyprlandAPI::addConfigValueV2(STACKOVERVIEW_HANDLE,
@@ -293,6 +296,11 @@ void registerConfig() {
     registerConfigValues();
     HyprlandAPI::reloadConfig();
 }
+
+std::string getLayout() {
+    return getValue<std::string>("plugin:stackoverview:layout");
+}
+
 float getScale() {
     return std::clamp(getValue<float>("plugin:stackoverview:scale"), 0.1F, 0.9F);
 }
@@ -319,17 +327,6 @@ int getDragMode() {
 
 int getDragThreshold() {
     return std::max<int>(0, getValue<int>("plugin:stackoverview:input:drag_threshold"));
-}
-
-float getTouchpadScrollFactor() {
-    static constexpr float OVERVIEWTOUCHPADSCROLLFACTOR = 1.5F;
-
-    return OVERVIEWTOUCHPADSCROLLFACTOR * std::max<float>(0.F, getValue<float>("input:touchpad:scroll_factor")) *
-        std::max<float>(0.F, getValue<float>("plugin:stackoverview:input:touchpad_scroll_factor"));
-}
-
-int getScrollEventDelay() {
-    return std::max<int>(0, getValue<int>("plugin:stackoverview:input:scroll_event_delay"));
 }
 
 ::Config::CCssGapData getCssGapData(const std::string& name) {

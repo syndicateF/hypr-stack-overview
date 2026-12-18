@@ -5,6 +5,10 @@
 
 #include <string>
 
+namespace Render {
+    class CRenderContext;
+}
+
 class CDropIndicator {
   public:
     struct SDropAnchor {
@@ -24,5 +28,5 @@ class CDropIndicator {
         bool         floating              = false;
     };
 
-    static void renderDropIndicator(const SRenderParams& params);
+    static void renderDropIndicator(Render::CRenderContext& ctx, const SRenderParams& params);
 };

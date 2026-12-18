@@ -73,6 +73,7 @@ void setValue(const std::string& name, const T& value) {
         *getValuePtr<TValue>(name) = value;
 }
 
+std::string   getLayout();
 float         getScale();
 
 float         getInactiveScale();

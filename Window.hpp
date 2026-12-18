@@ -3,6 +3,10 @@
 #include "globals.hpp"
 #include <hyprland/src/helpers/time/Time.hpp>
 
+namespace Render {
+    class CRenderContext;
+}
+
 namespace OverviewWindow {
 
 struct SRenderParams {
@@ -17,6 +21,6 @@ struct SRenderParams {
     float                 opacity              = 1.F;
 };
 
-void renderOverviewWindow(const SRenderParams& params);
+void renderOverviewWindow(Render::CRenderContext& ctx, const SRenderParams& params);
 
 }

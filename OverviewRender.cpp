@@ -7,12 +7,13 @@
 
 namespace OverviewRender {
 
-void flushPass(PHLMONITOR monitor) {
-    if (!monitor || g_pHyprRenderer->m_renderPass.empty())
+void flushPass(Render::CRenderContext& ctx, PHLMONITOR monitor) {
+    auto& pass = Render::IHyprRenderer::currentPass(ctx);
+    if (!monitor || pass.empty())
         return;
 
-    g_pHyprRenderer->m_renderPass.render(CRegion{CBox{{}, monitor->m_transformedSize}});
-    g_pHyprRenderer->m_renderPass.clear();
+    pass.render(ctx, CRegion{CBox{{}, monitor->m_transformedSize}});
+    pass.clear();
 }
 
 }

@@ -34,6 +34,10 @@ version_header = custom_target(
 )
 
 hyprland = dependency('hyprland')
+lua_dep = dependency('lua', required: false)
+if not lua_dep.found()
+  lua_dep = dependency('lua5.4')
+endif
 
 shared_module(meson.project_name(), src + [version_header],
   include_directories: include_directories('.'),
@@ -44,7 +48,7 @@ shared_module(meson.project_name(), src + [version_header],
     dependency('pangocairo'),
     dependency('libinput'),
     dependency('libudev'),
-    dependency('lua5.4'),
+    lua_dep,
     dependency('wayland-server'),
     dependency('xkbcommon'),
   ],

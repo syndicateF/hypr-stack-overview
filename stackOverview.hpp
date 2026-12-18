@@ -4,6 +4,35 @@
 
 #include "globals.hpp"
 #include <hyprland/src/desktop/DesktopTypes.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
+#include <optional>
+
+namespace Workspace {
+    inline bool operator<(const SWorkspaceNumberedID& a, const SWorkspaceNumberedID& b) {
+        return a.value < b.value;
+    }
+    inline bool operator<(const SWorkspaceSpecialID&, const SWorkspaceSpecialID&) {
+        return false;
+    }
+}
+
+namespace std {
+    template <>
+    struct hash<Workspace::SWorkspaceNumberedID> {
+        size_t operator()(const Workspace::SWorkspaceNumberedID& id) const noexcept {
+            return std::hash<Workspace::WorkspaceIDContainer>{}(id.value);
+        }
+    };
+    template <>
+    struct hash<Workspace::SWorkspaceSpecialID> {
+        size_t operator()(const Workspace::SWorkspaceSpecialID&) const noexcept {
+            return 0;
+        }
+    };
+}
+
+using WORKSPACEID = std::optional<Workspace::WorkspaceID>;
+inline const WORKSPACEID WORKSPACE_INVALID = std::nullopt;
 #include <hyprland/src/helpers/AnimatedVariable.hpp>
 #include <hyprland/src/helpers/signal/Signal.hpp>
 #include <hyprland/src/event/EventBus.hpp>
@@ -28,7 +57,7 @@ class CStackOverview : public IOverview {
     CStackOverview(PHLWORKSPACE startedOn_, bool swipe = false, PHLMONITOR monitor = {});
     ~CStackOverview() override;
 
-    void         render() override;
+    void         render(Render::CRenderContext& ctx) override;
     void         damage() override;
     void         requestInputFrame() override;
     void         onDamageReported() override;
@@ -56,13 +85,13 @@ class CStackOverview : public IOverview {
     void   seedRememberedSelections();
     void   redrawAll(bool forcelowres = false);
     void   onWorkspaceChange();
-    void   renderGlobalWallpaper(PHLMONITOR monitor, const Time::steady_tp& now);
+    void   renderGlobalWallpaper(Render::CRenderContext& ctx, PHLMONITOR monitor, const Time::steady_tp& now);
     void   renderWorkspaceBackground(PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
-    void   renderWorkspaceLive(PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
-    void   renderWindowLive(PHLMONITOR monitor, PHLWINDOW window, const CBox& windowBox, float renderScale, const Time::steady_tp& now, const CBox* workspaceBox = nullptr,
+    void   renderWorkspaceLive(Render::CRenderContext& ctx, PHLMONITOR monitor, size_t workspaceIdx, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
+    void   renderWindowLive(Render::CRenderContext& ctx, PHLMONITOR monitor, PHLWINDOW window, const CBox& windowBox, float renderScale, const Time::steady_tp& now, const CBox* workspaceBox = nullptr,
                              bool dragged = false, float opacity = 1.F);
-    void   renderDraggedWindow(PHLMONITOR monitor, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
-    void   renderPinnedFloatingWindows(PHLMONITOR monitor, float overviewScale, const Time::steady_tp& now);
+    void   renderDraggedWindow(Render::CRenderContext& ctx, PHLMONITOR monitor, size_t activeIdx, float workspacePitch, float renderScale, const Time::steady_tp& now);
+    void   renderPinnedFloatingWindows(Render::CRenderContext& ctx, PHLMONITOR monitor, float overviewScale, const Time::steady_tp& now);
     void   moveViewportWorkspace(bool up);
     bool   scrollStepAllowed(uint32_t timeMs);
     bool   selectOverviewWindow(PHLWINDOW window, size_t workspaceIdx, bool syncFocus = false);
@@ -101,10 +130,8 @@ class CStackOverview : public IOverview {
     void   forceSurfaceVisibility(SP<CWLSurfaceResource> surface);
     void   forceWindowSurfaceVisibility(PHLWINDOW window);
     void   forceWindowVisible(PHLWINDOW window, float opacity = 1.F);
-    void   forceLayersAboveFullscreen();
     void   restoreForcedSurfaceVisibility();
     void   restoreForcedWindowVisibility();
-    void   restoreForcedLayerVisibility();
 void   emitFullscreenVisibilityState(PHLWINDOW window, bool hideFullscreen);
     void   applyInputConfigOverrides();
     void   restoreInputConfigOverrides();
@@ -218,12 +245,6 @@ void   emitFullscreenVisibilityState(PHLWINDOW window, bool hideFullscreen);
     };
     std::vector<SForcedWindowVisibility> forcedWindowVisibility;
 
-    struct SForcedLayerVisibility {
-        PHLLSREF layer;
-        bool     aboveFullscreen = true;
-        float    alpha           = 1.F;
-    };
-    std::vector<SForcedLayerVisibility> forcedLayerVisibility;
 
 bool                                   sharedStateOwner = false;
 

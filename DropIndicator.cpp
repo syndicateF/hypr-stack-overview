@@ -5,7 +5,9 @@
 #include <sstream>
 
 #define private public
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprland/src/layout/algorithm/Algorithm.hpp>
 #include <hyprland/src/layout/algorithm/tiled/scrolling/ScrollingAlgorithm.hpp>
 #include <hyprland/src/render/Renderer.hpp>
@@ -18,11 +20,11 @@ static constexpr float INDICATOR_BASE_SIZE_PX = 200.F;
 static constexpr float INDICATOR_ALPHA   = 0.3F;
 
 static CHyprColor indicatorColor() {
-    auto* const ACTIVEBORDER = sc<Config::CGradientValueData*>(StackOverview::Config::valueRef<Config::IComplexConfigValue>("general:col.active_border").ptr());
-    if (!ACTIVEBORDER || ACTIVEBORDER->m_colors.empty())
+    const auto ACTIVEBORDER = StackOverview::Config::getValue<::Config::CGradientValueData>("general:col.active_border");
+    if (ACTIVEBORDER.m_colors.empty())
         return Colors::WHITE.modifyA(INDICATOR_ALPHA);
 
-    return ACTIVEBORDER->m_colors[0].modifyA(INDICATOR_ALPHA);
+    return ACTIVEBORDER.m_colors[0].modifyA(INDICATOR_ALPHA);
 }
 
 static bool isHorizontalSide(const std::string& side) {
@@ -34,10 +36,10 @@ static bool isVerticalSide(const std::string& side) {
 }
 
 static Layout::Tiled::CScrollingAlgorithm* scrollingAlgorithmForWorkspace(const PHLWORKSPACE& workspace) {
-    if (!workspace || !workspace->m_space || !workspace->m_space->algorithm())
+    if (!workspace || !workspace->space() || !workspace->space()->algorithm())
         return nullptr;
 
-    return dc<Layout::Tiled::CScrollingAlgorithm*>(workspace->m_space->algorithm()->m_tiled.get());
+    return dc<Layout::Tiled::CScrollingAlgorithm*>(workspace->space()->algorithm()->m_tiled.get());
 }
 
 static bool scrollingPrimaryHorizontal(const PHLWORKSPACE& workspace) {
@@ -103,7 +105,7 @@ static CBox clipScrollingIndicatorBox(CBox box, const CDropIndicator::SRenderPar
 }
 
 static int indicatorRounding(const CDropIndicator::SRenderParams& params) {
-    const float ROUNDING = params.anchor.window ? params.anchor.window->rounding() : StackOverview::Config::getValue<int>("decoration:rounding");
+    const float ROUNDING = params.anchor.window ? params.anchor.window->presentation().rounding() : StackOverview::Config::getValue<int>("decoration:rounding");
     const float SCALE    = std::max(params.renderScale, 0.01F) * std::max<float>(params.monitor ? params.monitor->m_scale : 1.F, 0.01F);
 
     return std::max(0, sc<int>(std::round(ROUNDING * SCALE)));
@@ -111,14 +113,14 @@ static int indicatorRounding(const CDropIndicator::SRenderParams& params) {
 
 static float indicatorRoundingPower(const CDropIndicator::SRenderParams& params) {
     if (params.anchor.window)
-        return params.anchor.window->roundingPower();
+        return params.anchor.window->presentation().roundingPower();
 
     return StackOverview::Config::getValue<float>("decoration:rounding_power");
 }
 
 }
 
-void CDropIndicator::renderDropIndicator(const SRenderParams& params) {
+void CDropIndicator::renderDropIndicator(Render::CRenderContext& ctx, const SRenderParams& params) {
     if (!params.monitor || !params.workspace)
         return;
 
@@ -138,5 +140,5 @@ void CDropIndicator::renderDropIndicator(const SRenderParams& params) {
     data.round         = indicatorRounding(params);
     data.roundingPower = indicatorRoundingPower(params);
 
-    g_pHyprRenderer->m_renderPass.add(makeUnique<CRectPassElement>(data));
+    Render::IHyprRenderer::currentPass(ctx).add(makeUnique<CRectPassElement>(data));
 }

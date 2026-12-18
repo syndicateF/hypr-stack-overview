@@ -4,14 +4,15 @@
 
 #include <hyprland/src/Compositor.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
-#include <hyprland/src/desktop/Workspace.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/desktop/DesktopTypes.hpp>
 #include <hyprland/src/event/EventBus.hpp>
 #include <hyprland/src/protocols/core/Compositor.hpp>
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/state/MonitorState.hpp>
+#include <hyprland/src/keybinds/Resolver.hpp>
 #include <hyprland/src/managers/input/trackpad/GestureTypes.hpp>
 #include <hyprland/src/managers/input/trackpad/TrackpadGestures.hpp>
 
@@ -31,7 +32,7 @@ static CFunctionHook* g_pScrollDamageSurfaceHook   = nullptr;
 static CFunctionHook* g_pScrollScheduleFrameHook   = nullptr;
 static CFunctionHook* g_pScrollSendFrameEventsHook = nullptr;
 static CFunctionHook* g_pScrollSurfaceFrameHook    = nullptr;
-typedef void (*origRenderWorkspace)(void*, PHLMONITOR, PHLWORKSPACE, const Time::steady_tp&, const CBox&);
+typedef void (*origRenderWorkspace)(void*, Render::CRenderContext&, PHLMONITOR, PHLWORKSPACE, const Time::steady_tp&, const CBox&);
 typedef void (*origAddDamageA)(void*, const CBox&);
 typedef void (*origAddDamageB)(void*, const pixman_region32_t*);
 typedef void (*origDamageSurface)(void*, SP<CWLSurfaceResource>, double, double, double);
@@ -55,6 +56,12 @@ static void failNotif(const std::string& reason);
 bool ensureStackOverviewHooks() {
     if (g_stackOverviewHooksActive)
         return true;
+
+    if (!g_pScrollRenderWorkspaceHook || !g_pScrollScheduleFrameHook || !g_pScrollDamageSurfaceHook || !g_pScrollSendFrameEventsHook ||
+        !g_pScrollSurfaceFrameHook || !g_pScrollAddDamageHookA || !g_pScrollAddDamageHookB) {
+        failNotif("Missing overview hook targets");
+        return false;
+    }
 
     bool success = g_pScrollRenderWorkspaceHook->hook();
     success      = success && g_pScrollScheduleFrameHook->hook();
@@ -109,10 +116,10 @@ static void hkScheduleFrame(void* thisptr, Aquamarine::IOutput::scheduleFrameRea
     rc<origScheduleFrame>(g_pScrollScheduleFrameHook->m_original)(thisptr, reason);
 }
 
-static void hkRenderWorkspace(void* thisptr, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now, const CBox& geometry) {
+static void hkRenderWorkspace(void* thisptr, Render::CRenderContext& ctx, PHLMONITOR pMonitor, PHLWORKSPACE pWorkspace, const Time::steady_tp& now, const CBox& geometry) {
     const auto OVERVIEW = stackOverviewForMonitor(pMonitor);
     if (!OVERVIEW || renderingOverview)
-        rc<origRenderWorkspace>(g_pScrollRenderWorkspaceHook->m_original)(thisptr, pMonitor, pWorkspace, now, geometry);
+        rc<origRenderWorkspace>(g_pScrollRenderWorkspaceHook->m_original)(thisptr, ctx, pMonitor, pWorkspace, now, geometry);
     else {
         const bool PREVRENDERINGOVERVIEW = renderingOverview;
         const auto PREVRENDERINGMONITOR  = renderingOverviewMonitor;
@@ -120,7 +127,7 @@ static void hkRenderWorkspace(void* thisptr, PHLMONITOR pMonitor, PHLWORKSPACE p
         renderingOverview                = true;
         renderingOverviewMonitor         = pMonitor;
         g_pStackOverview                = OVERVIEW;
-        OVERVIEW->render();
+        OVERVIEW->render(ctx);
         g_pStackOverview = PREVOVERVIEW;
         renderingOverviewMonitor = PREVRENDERINGMONITOR;
         renderingOverview = PREVRENDERINGOVERVIEW;
@@ -347,7 +354,7 @@ static void* findFnOrThrow(const std::string& name, std::initializer_list<std::s
     return matches[0].address;
 }
 
-static std::expected<void, std::string> applyOverviewGesture(size_t fingerCount, eTrackpadGestureDirection direction, const std::string& action, uint32_t modMask,
+static std::expected<void, std::string> applyOverviewGesture(size_t fingerCount, eTrackpadGestureDirection direction, const std::string& action, Input::ModifierMask modMask,
                                                              float deltaScale, bool disableInhibit) {
     if (fingerCount <= 1 || fingerCount >= 10)
         return std::unexpected(std::format("Invalid value {} for finger count", fingerCount));
@@ -373,9 +380,9 @@ static SDispatchResult onRegisterOverviewGesture(size_t fingerCount, const std::
     if (direction == TRACKPAD_GESTURE_DIR_NONE)
         return {.success = false, .error = std::format("Invalid direction: {}", directionStr)};
 
-    uint32_t modMask = 0;
-    if (!mods.empty() && g_pKeybindManager)
-        modMask = g_pKeybindManager->stringToModMask(mods);
+    Input::ModifierMask modMask = Input::HL_MODIFIER_NONE;
+    if (!mods.empty())
+        modMask = Keybinds::modMaskFromString(mods);
 
     const auto res = applyOverviewGesture(fingerCount, direction, action, modMask, std::clamp(deltaScale, 0.1F, 10.F), disableInhibit);
     if (!res)
@@ -408,15 +415,15 @@ static Hyprlang::CParseResult overviewGestureKeyword(const char* LHS, const char
         return result;
     }
 
-    int      startDataIdx   = 2;
-    uint32_t modMask        = 0;
-    float    deltaScale     = 1.F;
-    bool     disableInhibit = false;
+    int                 startDataIdx   = 2;
+    Input::ModifierMask modMask        = Input::HL_MODIFIER_NONE;
+    float               deltaScale     = 1.F;
+    bool                disableInhibit = false;
 
     while (true) {
 
         if (data[startDataIdx].starts_with("mod:")) {
-            modMask = g_pKeybindManager->stringToModMask(std::string{data[startDataIdx].substr(4)});
+            modMask = Keybinds::modMaskFromString(std::string{data[startDataIdx].substr(4)});
             startDataIdx++;
             continue;
         } else if (data[startDataIdx].starts_with("scale:")) {
@@ -458,37 +465,37 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
 
     g_pScrollRenderWorkspaceHook = HyprlandAPI::createFunctionHook(
         STACKOVERVIEW_HANDLE,
-        findFnOrThrow("renderWorkspace", {"CHyprRenderer::renderWorkspace(", "IHyprRenderer::renderWorkspace("}),
+        findFnOrThrow("renderWorkspace", {"CBox"}),
         rc<void*>(hkRenderWorkspace));
 
     g_pScrollScheduleFrameHook = HyprlandAPI::createFunctionHook(
-        STACKOVERVIEW_HANDLE, 
-        findFnOrThrow("_ZN7Monitor8CMonitor13scheduleFrameEN10Aquamarine7IOutput19scheduleFrameReasonE", {""}),
+        STACKOVERVIEW_HANDLE,
+        findFnOrThrow("scheduleFrame", {"CMonitor::scheduleFrame("}),
         rc<void*>(hkScheduleFrame));
 
     g_pScrollDamageSurfaceHook = HyprlandAPI::createFunctionHook(
         STACKOVERVIEW_HANDLE,
-        findFnOrThrow("damageSurface", {"CHyprRenderer::damageSurface(", "IHyprRenderer::damageSurface("}),
+        findFnOrThrow("damageSurface", {"IHyprRenderer::damageSurface("}),
         rc<void*>(hkDamageSurface));
 
     g_pScrollSendFrameEventsHook = HyprlandAPI::createFunctionHook(
         STACKOVERVIEW_HANDLE,
-        findFnOrThrow("sendFrameEventsToWorkspace", {"CHyprRenderer::sendFrameEventsToWorkspace(", "IHyprRenderer::sendFrameEventsToWorkspace("}),
+        findFnOrThrow("sendFrameEventsToWorkspace", {"IHyprRenderer::sendFrameEventsToWorkspace("}),
         rc<void*>(hkSendFrameEventsToWorkspace));
 
     g_pScrollSurfaceFrameHook = HyprlandAPI::createFunctionHook(
         STACKOVERVIEW_HANDLE,
-        findFnOrThrow("_ZN18CWLSurfaceResource5frameERKNSt6chrono10time_pointINS0_3_V212steady_clockENS0_8durationIlSt5ratioILl1ELl1000000000EEEEEE", {""}),
+        findFnOrThrow("frame", {"CWLSurfaceResource::frame("}),
         rc<void*>(hkSurfaceFrame));
 
     g_pScrollAddDamageHookB = HyprlandAPI::createFunctionHook(
         STACKOVERVIEW_HANDLE,
-        findFnOrThrow("addDamageEPK15pixman_region32", {"CMonitor::addDamage"}),
+        findFnOrThrow("addDamage", {"CMonitor::addDamage(pixman_region32"}),
         rc<void*>(hkAddDamageB));
 
     g_pScrollAddDamageHookA = HyprlandAPI::createFunctionHook(
         STACKOVERVIEW_HANDLE,
-        findFnOrThrow("_ZN7Monitor8CMonitor9addDamageERKN9Hyprutils4Math4CBoxE", {""}),
+        findFnOrThrow("addDamage", {"CMonitor::addDamage(Hyprutils::Math::CBox"}),
         rc<void*>(hkAddDamageA));
 
     static auto P = Event::bus()->m_events.render.pre.listen([](PHLMONITOR monitor) {

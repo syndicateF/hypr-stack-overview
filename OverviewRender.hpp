@@ -2,8 +2,12 @@
 
 #include "globals.hpp"
 
+namespace Render {
+    class CRenderContext;
+}
+
 namespace OverviewRender {
 
-void flushPass(PHLMONITOR monitor);
+void flushPass(Render::CRenderContext& ctx, PHLMONITOR monitor);
 
 }

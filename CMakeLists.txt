@@ -23,17 +23,17 @@ add_dependencies(stackoverview stackoverview-version)
 target_include_directories(stackoverview PRIVATE "${VERSION_HEADER_DIR}")
 
 find_package(PkgConfig REQUIRED)
+pkg_search_module(lua REQUIRED IMPORTED_TARGET lua lua5.4)
 pkg_check_modules(deps REQUIRED IMPORTED_TARGET
     hyprland
     libdrm
     libinput
     libudev
-    lua5.4
     pangocairo
     pixman-1
     wayland-server
     xkbcommon
 )
-target_link_libraries(stackoverview PRIVATE rt PkgConfig::deps)
+target_link_libraries(stackoverview PRIVATE rt PkgConfig::deps PkgConfig::lua)
 
 install(TARGETS stackoverview)
