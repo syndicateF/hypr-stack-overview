@@ -3846,14 +3846,6 @@ void CStackOverview::render(Render::CRenderContext& ctx) {
         renderWorkspaceBackground(MONITOR, workspaceIdx, ACTIVEIDX, PITCH, SCALE, NOW);
     }
 
-    if (workspaceInsertTransition.active && !workspaceInsertTransition.transitionFadeIn) {
-        const auto GHOSTOFFSET = workspaceInsertTransition.transitionOldRelativeOffset * SCALE * MONITOR->m_scale;
-        const auto GHOSTBOX     = getOverviewWorkspaceBox(MONITOR, SCALE, viewOffset->value(), GHOSTOFFSET);
-
-        if (overviewBoxIntersectsMonitor(GHOSTBOX, MONITOR)) {
-        }
-    }
-
     OverviewRender::flushPass(ctx, MONITOR);
 
     for (size_t workspaceIdx : renderOrder) {
@@ -3873,14 +3865,6 @@ void CStackOverview::render(Render::CRenderContext& ctx) {
     }
 
     sendOverviewFrameCallbacks(NOW);
-}
-
-void CStackOverview::fullRender() {
-    return;
-}
-
-static float hyprlerp(const float& from, const float& to, const float perc) {
-    return (to - from) * perc + from;
 }
 
 void CStackOverview::setClosing(bool closing_) {
@@ -3977,7 +3961,7 @@ void CStackOverview::onSwipeUpdate(double delta) {
 
     const float PERC = closing ? 1.0 - std::clamp(delta / sc<double>(DISTANCE), 0.0, 1.0) : std::clamp(delta / sc<double>(DISTANCE), 0.0, 1.0);
 
-    scale->setValueAndWarp(hyprlerp(1.F, StackOverview::Config::getScale(), PERC));
+    scale->setValueAndWarp(std::lerp(1.F, StackOverview::Config::getScale(), PERC));
 }
 
 void CStackOverview::onSwipeEnd() {

@@ -38,8 +38,6 @@ class IOverview {
     virtual bool  moveSelection(const std::string& direction) = 0;
     virtual bool  windowDispatcherAction(const std::string& action) = 0;
 
-    virtual void  fullRender() = 0;
-
     bool          blockDamageReporting   = false;
 
     PHLMONITORREF pMonitor;

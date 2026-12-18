@@ -78,8 +78,6 @@ class CStackOverview : public IOverview {
     bool         moveSelection(const std::string& direction) override;
     bool         windowDispatcherAction(const std::string& action) override;
 
-    void         fullRender() override;
-
   private:
     void   rebuildWorkspaceImages();
     void   seedRememberedSelections();
